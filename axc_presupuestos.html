@@ -746,7 +746,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Presupuestos v10.73 · control de costos de materiales · la comparación de la aprobación incluye el costo de las composiciones · aprobación del cliente: Borrador → Enviado → Aprobado, el presupuesto enviado se congela y solo el aprobado se consume · propuesta solo con opcionales · resiste cortes de conexión · presupuesto de gastos RG-0001 · residente en Obra no presupuestada · tema elegido en Perfiles · presupuesto de gastos para obras sin presupuesto · Obra no presupuestada · el aviso de composición dice quién la cambió, deja ver el historial y avisa si ya hay una propuesta emitida</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Presupuestos v10.74 · el PDF se puede generar mientras se agregan los anexos · control de costos de materiales · la comparación de la aprobación incluye el costo de las composiciones · aprobación del cliente: Borrador → Enviado → Aprobado, el presupuesto enviado se congela y solo el aprobado se consume · propuesta solo con opcionales · resiste cortes de conexión · presupuesto de gastos RG-0001 · residente en Obra no presupuestada · tema elegido en Perfiles · presupuesto de gastos para obras sin presupuesto · Obra no presupuestada · el aviso de composición dice quién la cambió, deja ver el historial y avisa si ya hay una propuesta emitida</p>
   </div>
 </div>
 
@@ -6684,10 +6684,17 @@ async function anexarAdjuntos(w, lista, ref){
   lista = lista.map(function(a,i){ return {a:a,i:i}; })
     .sort(function(x,y){ return _m(x.a)-_m(y.a) || x.i-y.i; }).map(function(x){ return x.a; });
   const d = w.document;
-  const btn = d.querySelector('.bar button');
-  const txtBtn = btn ? btn.textContent : '';
-  const aviso = function(t){ if(btn) btn.textContent = t; };
-  if(btn){ btn.disabled = true; btn.style.opacity = '.6'; }
+  // v10.74 · El botón Imprimir / Guardar PDF queda siempre habilitado; el avance
+  // de los anexos se muestra en una etiqueta aparte dentro de la barra.
+  const btn = null, txtBtn = '';
+  const bar = d.querySelector('.bar');
+  let estAnx = d.getElementById('anxEstado');
+  if(!estAnx && bar){
+    estAnx = d.createElement('span'); estAnx.id = 'anxEstado';
+    estAnx.style.cssText = 'margin-left:auto;background:rgba(255,255,255,.14);padding:6px 12px;border-radius:7px;font-weight:600;font-size:12px;white-space:nowrap';
+    const b0 = bar.querySelector('button'); if(b0){ b0.style.marginLeft = '10px'; bar.insertBefore(estAnx, b0); } else bar.appendChild(estAnx);
+  }
+  const aviso = function(t){ if(estAnx) estAnx.textContent = t+' · si imprimís ahora, sale sin anexos'; };
   aviso('⏳ Preparando anexos…');
 
   // Ancho en pantalla igual al de la hoja principal del documento
@@ -6799,7 +6806,12 @@ async function anexarAdjuntos(w, lista, ref){
           const cv = document.createElement('canvas');
           cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
           const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0,0,cv.width,cv.height);
-          await pg.render({ canvasContext: cx, viewport: vp }).promise;
+          // v10.74 · intent:'print' evita requestAnimationFrame: con la pestaña del sistema
+          // en segundo plano (la planilla queda al frente) el navegador lo pausa y la hoja
+          // quedaba trabada en «hoja 1 de 1…». Además, cada hoja tiene un tope de tiempo.
+          const _rt = pg.render({ canvasContext: cx, viewport: vp, intent:'print' });
+          await Promise.race([_rt.promise, new Promise(function(_,mal){ setTimeout(function(){
+            try{ _rt.cancel(); }catch(_e){} mal(new Error('la hoja '+p+' tardó demasiado en dibujarse')); }, 90000); })]);
           const src = cv.toDataURL('image/jpeg', modo==='foto' ? 0.88 : 0.92);
           cv.width = cv.height = 0;
           const pie = nom + (pdf.numPages>1 ? ' · hoja '+p+' de '+pdf.numPages : '');
@@ -6828,7 +6840,10 @@ async function anexarAdjuntos(w, lista, ref){
   if(fallidos.length) showToast('No se pudieron agregar '+fallidos.length+' adjunto(s)','error', fallidos.join(' · '));
   if(sinInsertar.length) showToast('Adjuntos que no se pueden imprimir','info',
     sinInsertar.join(', ')+' · Excel, Word o DWG: exportalos a PDF y subilos para que salgan en el anexo');
-  if(btn && !w.closed){ btn.disabled = false; btn.style.opacity = ''; btn.textContent = txtBtn; }
+  if(estAnx && !w.closed){
+    estAnx.textContent = fallidos.length ? ('⚠ Anexos listos · '+fallidos.length+' no se pudo(ieron) agregar') : '✓ Anexos listos para imprimir';
+    estAnx.style.background = fallidos.length ? '#A32D2D' : '#2E7D32';
+  }
 }
 // Nombre del formato ISO más cercano, para el índice
 function _anxFormato(wmm, hmm){
