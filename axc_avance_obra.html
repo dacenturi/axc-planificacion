@@ -499,6 +499,13 @@ function pct(x,d){ if(x==null||!isFinite(x)) return '—'; return (x*100).toLoca
 function num(x,d){ return N(x).toLocaleString('es-PY',{maximumFractionDigits:d==null?2:d}); }
 function idx(x){ if(x==null||!isFinite(x)) return '—'; return x.toLocaleString('es-PY',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function norm(s){ return String(s||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' '); }
+/* v1.4 · Unidad normalizada («unid», «un», «u» son lo mismo; «gl», «global», «gb» también) */
+function unNormAv(u){
+  const s = norm(u).replace(/[.\s]/g,'');
+  const m = { gl:'gl', glb:'gl', gb:'gl', global:'gl', gbl:'gl', u:'un', un:'un', und:'un', unid:'un', unidad:'un', unidades:'un', uni:'un', pza:'un',
+              m2:'m2', mt2:'m2', mts2:'m2', 'm²':'m2', m3:'m3', 'm³':'m3', ml:'ml', m:'ml', mt:'ml', mts:'ml', kg:'kg' };
+  return m[s] || s;
+}
 function hoyISO(){ const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); }
 function fmtF(iso){ if(!iso) return '—'; const p=String(iso).slice(0,10).split('-'); return p.length===3?(p[2]+'/'+p[1]+'/'+p[0]):iso; }
 function mesKey(iso){ return String(iso||'').slice(0,7); }
@@ -627,6 +634,13 @@ async function avCargarDatos(obra, pps, corte){
     const r = await sb.from('certificado_items').select('*').in('certificado_id', t);
     if(r.error) throw r.error; return r.data;
   });
+  // v1.4 · Cantidad y unidad de cada línea de contrato, para comparar contra el presupuesto cuando la unidad no coincide
+  const ciIds = Array.from(new Set((R.citems||[]).map(function(x){ return x.contrato_item_id; }).filter(function(x){ return x != null; })));
+  R.ctrItems = {};
+  try{
+    const ci = await enTrozos(ciIds, async function(t){ const r = await sb.from('contrato_items').select('id,cantidad,unidad').in('id', t); if(r.error) throw r.error; return r.data; });
+    (ci||[]).forEach(function(i){ R.ctrItems[String(i.id)] = i; });
+  }catch(e){ console.warn('líneas de contrato', e); }
   // Ítems de la propuesta aceptada (una por presupuesto: la de mayor versión)
   const porPP={}; (R.props||[]).forEach(function(p){ const k=p.presupuesto; if(!porPP[k] || N(p.version)>N(porPP[k].version)) porPP[k]=p; });
   R.propSel = Object.keys(porPP).map(function(k){ return porPP[k]; });
@@ -782,7 +796,13 @@ function calcular(R, F){
     o.certPag+=pag; o.certCant+=N(x.cantidad); (o.pagH=o.pagH||[]).push({ f:x._fecha, v:pag });
     // Avance por CANTIDAD medida contra la cantidad presupuestada de esa línea.
     // (No por monto: el precio de contrato y el de la línea pueden no coincidir.)
-    if(N(x.cant_presup)>0) o.hist.push({ f:x._fecha, sec:norm(x.sector||''), cod:String(x.codigo_insumo||x.descripcion||''), cant:N(x.cantidad), pres:N(x.cant_presup) });
+    // v1.4 · Si el contrato mide en otra unidad (p. ej. 1 gl contra 3,6 un del presupuesto), se pasa por proporción:
+    //        lo medido ÷ lo contratado × lo presupuestado. Mismo criterio que Certificación v13.29.
+    let cantAv = N(x.cantidad);
+    const ci = x.contrato_item_id != null ? (R.ctrItems||{})[String(x.contrato_item_id)] : null;
+    if(ci && N(ci.cantidad) > 0 && N(x.cant_presup) > 0 && unNormAv(ci.unidad) && unNormAv(o.unidad) && unNormAv(ci.unidad) !== unNormAv(o.unidad))
+      cantAv = N(x.cantidad) / N(ci.cantidad) * N(x.cant_presup);
+    if(N(x.cant_presup)>0) o.hist.push({ f:x._fecha, sec:norm(x.sector||''), cod:String(x.codigo_insumo||x.descripcion||''), cant:cantAv, pres:N(x.cant_presup) });
     const ck=o.k+'|'+(x.codigo_insumo||'');
     if(x.codigo_insumo && compIdx[ck]){ compIdx[ck].ejeCant+=N(x.cantidad); compIdx[ck].ejeMonto+=pag; }
   });
