@@ -138,6 +138,14 @@ html[data-theme="dark"] .a-bad{background:#3f1414;color:#fecaca}
 html[data-theme="dark"] .a-ok{background:#0f3d22;color:#bbf7d0}
 
 /* hojas (bottom sheets) */
+/* ★ 01/12/2026 ★ tareas del plan de trabajo */
+.pt-lista{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.pt-gr{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:13px;margin-top:8px;padding:6px 2px;border-bottom:1px solid var(--line)}.pt-gr span{margin-left:auto;font-size:12px;opacity:.75}
+.pt-it{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.pt-it input{width:18px;height:18px;margin-top:2px;flex:none}.pt-it.ya{opacity:.6;cursor:default}
+.pt-tx{display:flex;flex-direction:column;min-width:0}.pt-tx small{font-size:12px;opacity:.8;margin-top:2px}.pt-tx i{color:#c0392b;font-style:normal;font-weight:700}
+.pt-chip{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:rgba(31,95,168,.12);color:#1F5FA8;margin-top:3px}
+.pt-cant{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:12px}.pt-cant input{width:96px!important;padding:5px 7px}
 .sheet{position:fixed;inset:0;background:rgba(8,14,26,.55);display:none;align-items:flex-end;justify-content:center;z-index:60}
 .sheet.on{display:flex}
 .sheet .pn{background:var(--bg);width:100%;max-width:760px;max-height:94vh;overflow:auto;border-radius:16px 16px 0 0;
@@ -281,6 +289,7 @@ input[type=file]{display:none}
     </tr></thead><tbody id="tb-act"></tbody></table></div>
     <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button class="mini btn-c" id="bt-act-traer">Traer de Planificación</button>
+      <button class="mini" id="bt-act-plan" title="Tareas del plan de trabajo vigente (Certificación): se carga lo ejecutado en el día">📅 Tareas del plan de trabajo</button>
       <button class="mini" id="bt-act-add">Agregar actividad manual</button>
       <span id="act-info" class="hint" style="margin:0"></span>
     </div>
@@ -436,6 +445,14 @@ input[type=file]{display:none}
   <div class="foot"><button id="pl-ok" class="btn-p">Listo</button></div>
 </div></div>
 
+<!-- ===== HOJA: TAREAS DEL PLAN DE TRABAJO (★ 01/12/2026 ★) ===== -->
+<div class="sheet" id="sh-pt" style="z-index:76"><div class="pn">
+  <h2>Tareas del plan de trabajo</h2>
+  <p class="hint" id="pt-hint"></p>
+  <div id="pt-lista" class="pt-lista"></div>
+  <div class="foot"><button id="pt-can">Cancelar</button><button id="pt-ok" class="btn-p">Agregar al asiento</button></div>
+</div></div>
+
 <!-- ===== HOJA: NUEVO SECTOR / CONTRATISTA ===== -->
 <div class="sheet" id="sh-alta" style="z-index:75"><div class="pn">
   <h2 id="al-tit">Nuevo</h2>
@@ -473,7 +490,7 @@ input[type=file]{display:none}
    señal), catálogos compartidos (tabla listas) y PDF con el formato
    del Informe Diario de Trabajo.
    ================================================================ */
-const VERSION = 'v2.1.2-integracion';
+const VERSION = 'v2.2.0-plan-trabajo';
 
 /* ---- CONFIG: copiar los dos valores de axc_residente.html ------ */
 const SB_URL   = 'https://zvucnezwhgfgupasgqnd.supabase.co';
@@ -707,7 +724,7 @@ async function cargarAsiento(){
   const { data } = await sb.from('libro_asientos').select('*').eq('proyecto_id', PROY.id).eq('fecha', fecha).maybeSingle();
   ASIENTO = data || null;
   MO = []; ACTS = []; FOTOS = []; NOV = []; SEG = null; FIRMAS = []; RECTS = []; ACTS_BORRADAS = [];
-  if (ASIENTO) await cargarHijas();
+  if (ASIENTO){ await cargarHijas(); await ptEnriquecer(); }   // ★ 01/12/2026 ★
   DIRTY = false;
   pintarTodo();
   cargarPlanif();
@@ -762,7 +779,8 @@ function filaAct(a, i){
     sector: a.sector || '', obra_planif: a.obra_planif || '', contratista: a.contratista || '',
     descripcion: a.descripcion || '', observacion: a.observacion || '',
     avance_pct: a.avance_pct === '' || a.avance_pct == null ? null : (a.avance_pct | 0),
-    dotacion: a.dotacion | 0, estado: a.estado || 'En proceso', orden: i };
+    dotacion: a.dotacion | 0, estado: a.estado || 'En proceso', orden: i,
+    ...(a.plan_item_id ? { plan_item_id: a.plan_item_id, plan_numero: a.plan_numero || null, cantidad_dia: a.cantidad_dia === '' || a.cantidad_dia == null ? null : num(a.cantidad_dia) } : {}) };
 }
 
 /* Actividades: se actualizan por id (antes se borraban y reinsertaban
@@ -884,6 +902,72 @@ async function cargarPlanif(){
 }
 const planDisponibles = () => PLANIF.filter(p => !ACTS.some(a => a.actividad_id && a.actividad_id === p.actividad_id));
 
+
+/* ================================================================
+   ★ 01/12/2026 ★ TAREAS DEL PLAN DE TRABAJO (Certificación)
+   El residente trae las tareas del plan vigente de la obra y carga lo
+   ejecutado en el día. Se ve en el seguimiento del plan en Certificación.
+   ================================================================ */
+let PT_SEL = [];
+async function ptEnriquecer(){
+  const ids = ACTS.filter(a => a.plan_item_id).map(a => a.plan_item_id); if (!ids.length) return;
+  try { const r = await sb.from('plan_trabajo_items').select('id,unidad,cantidad').in('id', ids);
+    (r.data || []).forEach(it => ACTS.filter(a => a.plan_item_id === it.id).forEach(a => { a._pt_unidad = it.unidad || ''; a._pt_cant = Number(it.cantidad) || 0; })); } catch (e) {}
+}
+async function traerDelPlanTrabajo(){
+  if (cerrado()){ toast('El asiento está cerrado. Agregá una rectificación.'); return; }
+  const fecha = $('in-fecha').value, obras = obrasDelProyecto();
+  if (!fecha){ toast('Elegí la fecha del asiento.'); return; }
+  if (!obras.length){ toast('La obra no tiene nombres de planificación asociados (Datos de la obra → sectores).', 5000); return; }
+  const r = await sb.from('plan_trabajo').select('id,numero,revision,contratista,contrato_numero,obra,desde,hasta,estado')
+    .in('estado', ['Emitido','En ejecución']).lte('desde', fecha).gte('hasta', fecha);
+  if (r.error){ toast(/plan_trabajo/i.test(r.error.message || '') ? 'Los planes de trabajo todavía no están habilitados (falta el SQL de Certificación v13.33).' : 'No se pudieron leer los planes: ' + r.error.message, 6000); return; }
+  const claves = obras.map(claveObra);
+  const planes = (r.data || []).filter(p => claves.includes(claveObra(p.obra)));
+  if (!planes.length){ toast('No hay planes de trabajo vigentes para esta obra el ' + fecha.split('-').reverse().join('/') + '.', 4500); return; }
+  const ri = await sb.from('plan_trabajo_items').select('id,plan_id,rubro_codigo,descripcion,unidad,cantidad,sector,fecha_prop,restricciones,orden').in('plan_id', planes.map(p => p.id));
+  if (ri.error){ toast('No se pudieron leer las tareas del plan: ' + ri.error.message, 6000); return; }
+  const items = (ri.data || []).sort((a, b) => (a.plan_id - b.plan_id) || ((a.orden | 0) - (b.orden | 0)));
+  const inf = {};
+  try {
+    const rl = await sb.from('libro_actividades').select('plan_item_id,cantidad_dia,asiento_id').in('plan_item_id', items.map(i => i.id));
+    (rl.data || []).forEach(x => { if (x.plan_item_id && (!ASIENTO || x.asiento_id !== ASIENTO.id)) inf[x.plan_item_id] = (inf[x.plan_item_id] || 0) + (Number(x.cantidad_dia) || 0); });
+  } catch (e) {}
+  const ya = {}; ACTS.forEach(a => { if (a.plan_item_id) ya[a.plan_item_id] = true; });
+  const porPlan = {}; planes.forEach(p => { porPlan[p.id] = p; });
+  PT_SEL = items.map(it => ({ it, p: porPlan[it.plan_id], inf: inf[it.id] || 0, ya: !!ya[it.id] }));
+  const nf = n => Number(n || 0).toLocaleString('es-PY', { maximumFractionDigits: 2 });
+  $('pt-hint').textContent = planes.length + ' plan(es) vigente(s) el ' + fecha.split('-').reverse().join('/') + '. Marcá las tareas que se trabajaron hoy; después cargá la cantidad ejecutada en cada una.';
+  let html = '', ult = null;
+  PT_SEL.forEach((x, i) => {
+    if (x.p.id !== ult){ ult = x.p.id; html += '<div class="pt-gr"><b>📅 ' + esc(x.p.numero) + (Number(x.p.revision) > 0 ? ' rev. ' + x.p.revision : '') + '</b> · ' + esc(x.p.contratista || '') + ' · ' + esc(x.p.contrato_numero || '') + '<span>' + x.p.desde.split('-').reverse().join('/') + ' al ' + x.p.hasta.split('-').reverse().join('/') + '</span></div>'; }
+    const rs = x.it.restricciones, falta = rs ? [!rs.m ? 'material' : '', !rs.f ? 'frente' : '', !rs.p ? 'personal' : ''].filter(Boolean) : [];
+    const hoyProp = x.it.fecha_prop && String(x.it.fecha_prop).slice(0, 10) === fecha;
+    html += '<label class="pt-it' + (x.ya ? ' ya' : '') + '"><input type="checkbox" data-pti="' + i + '"' + (x.ya ? ' disabled checked' : (hoyProp ? ' checked' : '')) + '>' +
+      '<span class="pt-tx"><b>' + esc((x.it.rubro_codigo ? x.it.rubro_codigo + ' ' : '') + (x.it.descripcion || '')) + '</b>' +
+      '<small>Plan ' + nf(x.it.cantidad) + ' ' + esc(x.it.unidad || '') + (x.inf ? ' · informado en otros días ' + nf(x.inf) : '') +
+      (x.it.fecha_prop ? ' · fecha propuesta ' + String(x.it.fecha_prop).slice(0, 10).split('-').reverse().join('/') + (hoyProp ? ' (hoy)' : '') : '') +
+      (x.it.sector ? ' · ' + esc(x.it.sector) : '') + (falta.length ? ' · <i>falta ' + falta.join(', ') + '</i>' : '') + (x.ya ? ' · ya está en el asiento' : '') + '</small></span></label>';
+  });
+  $('pt-lista').innerHTML = html;
+  $('sh-pt').classList.add('on');
+}
+function agregarDelPlanTrabajo(){
+  leerTablas();
+  let n = 0;
+  document.querySelectorAll('#pt-lista [data-pti]').forEach(cb => {
+    if (!cb.checked || cb.disabled) return;
+    const x = PT_SEL[+cb.dataset.pti]; if (!x) return;
+    ACTS.push({ id: null, actividad_id: null, titulo: (x.it.rubro_codigo ? x.it.rubro_codigo + ' ' : '') + (x.it.descripcion || ''),
+      sector: ubicDeObraSector(x.p.obra, x.it.sector || ''), obra_planif: x.p.obra || '', contratista: x.p.contratista || '',
+      descripcion: '', observacion: '', avance_pct: null, dotacion: 0, estado: 'En proceso',
+      plan_item_id: x.it.id, plan_numero: x.p.numero, cantidad_dia: '', _pt_unidad: x.it.unidad || '', _pt_cant: Number(x.it.cantidad) || 0, _pt_inf: x.inf });
+    n++;
+  });
+  $('sh-pt').classList.remove('on');
+  if (n){ pintarActs(); marcarSucio(); toast(n + ' tarea(s) del plan agregada(s). Cargá la cantidad ejecutada hoy en cada una.', 4500); }
+}
+
 async function traerDePlanificacion(){
   const fecha = $('in-fecha').value;
   $('act-diag').hidden = true;
@@ -939,7 +1023,9 @@ function pintarActs(){
     const nf = fotosDeAct(a);
     return '<tr>' +
     '<td><input data-ac="titulo" data-i="' + i + '" value="' + esc(a.titulo) + '"' + dis + '>' +
-      (a.actividad_id ? '<span class="hint" style="margin:0">de planificación</span>' : '') + '</td>' +
+      (a.actividad_id ? '<span class="hint" style="margin:0">de planificación</span>' : '') +
+      (a.plan_item_id ? '<span class="pt-chip" title="Tarea del plan de trabajo: lo que cargues acá se ve en el seguimiento del plan en Certificación">📅 ' + esc(a.plan_numero || 'plan de trabajo') + (a._pt_cant ? ' · plan ' + a._pt_cant + ' ' + esc(a._pt_unidad || '') : '') + '</span>' +
+        '<div class="pt-cant">Ejecutado hoy <input type="number" inputmode="decimal" step="any" min="0" data-ac="cantidad_dia" data-i="' + i + '" value="' + (a.cantidad_dia == null ? '' : esc(a.cantidad_dia)) + '"' + dis + '> ' + esc(a._pt_unidad || '') + '</div>' : '') + '</td>' +
     '<td><select data-ac="sector" data-i="' + i + '"' + dis + '>' + opciones(ubics, a.sector, true) + '</select></td>' +
     '<td><select data-ac="contratista" data-i="' + i + '"' + dis + '>' + opciones(LISTAS.contratistas, a.contratista, true) + '</select></td>' +
     '<td><textarea data-ac="descripcion" data-i="' + i + '" style="min-height:40px"' + dis + '>' + esc(a.descripcion) + '</textarea></td>' +
@@ -961,7 +1047,7 @@ function leerTablas(){
   document.querySelectorAll('[data-ac]').forEach(el => {
     const a = ACTS[+el.dataset.i]; if (!a) return;
     const k = el.dataset.ac;
-    a[k] = k === 'avance_pct' ? (el.value === '' ? null : (num(el.value) | 0)) : el.value.trim();
+    a[k] = k === 'avance_pct' ? (el.value === '' ? null : (num(el.value) | 0)) : (k === 'cantidad_dia' ? (el.value === '' ? '' : num(el.value)) : el.value.trim());
   });
 }
 
@@ -1736,7 +1822,7 @@ function pintarCabecera(){
   ['bt-guardar','mb-guardar','bt-cerrar'].forEach(id => $(id).disabled = c);
   ['in-resp','cl-mm','cl-hp','cl-sus','cl-obs','sg-charla','sg-part','sg-epp','sg-inc','sg-tema','sg-obs','sg-det',
    'nv-sector','nv-resp','nv-tit','nv-desc','fr-res','fr-dir','fr-fis','bt-mo-add','bt-mo-ayer','bt-mo-sug',
-   'bt-act-traer','bt-act-add','bt-nov-add'].forEach(id => { const el = $(id); if (el) el.disabled = c; });
+   'bt-act-traer','bt-act-plan','bt-act-add','bt-nov-add'].forEach(id => { const el = $(id); if (el) el.disabled = c; });
 }
 function pintarKPIs(){
   const pl = PROY ? diasEntre(PROY.fecha_inicio, PROY.fecha_fin) : null;
@@ -1978,7 +2064,7 @@ async function generarPDF(){
   const tAct = a => a.titulo + (a.sector && !norm(a.titulo).includes(norm(a.sector)) ? ' - ' + a.sector : '');
   const fotosAct = a => FOTOS.filter(f => a.id && f.libro_actividad_id === a.id);
   y = tabla({ head: [['Actividades (' + ACTS.length + ')', 'Contratista', 'Av. %', 'Estado', 'Fotos']],
-    body: ACTS.length ? ACTS.map(a => [tAct(a) + (a.descripcion ? '\n' + a.descripcion : ''), a.contratista || '',
+    body: ACTS.length ? ACTS.map(a => [tAct(a) + (a.plan_item_id ? '\nPlan de trabajo ' + (a.plan_numero || '') + (a.cantidad_dia !== '' && a.cantidad_dia != null ? ' - ejecutado hoy ' + a.cantidad_dia + ' ' + (a._pt_unidad || '') : '') : '') + (a.descripcion ? '\n' + a.descripcion : ''), a.contratista || '',
       a.avance_pct == null ? '—' : a.avance_pct + '%', a.estado || '', String(fotosAct(a).length)])
       : [[{ content: 'Sin actividades registradas', colSpan: 5 }]],
     columnStyles: { 1: { cellWidth: 30 }, 2: { cellWidth: 14, halign: 'center' }, 3: { cellWidth: 22 }, 4: { cellWidth: 13, halign: 'center' } } }, y + 2);
@@ -2118,6 +2204,9 @@ function wire(){
   $('bt-mo-ayer').onclick = copiarMOAyer;
   $('bt-mo-sug').onclick = sugerirMO;
   $('bt-act-traer').onclick = traerDePlanificacion;
+  $('bt-act-plan').onclick = traerDelPlanTrabajo;   // ★ 01/12/2026 ★
+  $('pt-ok').onclick = agregarDelPlanTrabajo;
+  $('pt-can').onclick = () => $('sh-pt').classList.remove('on');
   $('bt-act-add').onclick = () => { leerTablas(); ACTS.push({ id: null, actividad_id: null, titulo: '', sector: '', obra_planif: '',
     contratista: '', descripcion: '', avance_pct: null, dotacion: 0, estado: 'En proceso' }); pintarActs(); marcarSucio(); };
   $('bt-nov-add').onclick = agregarNovedad;
