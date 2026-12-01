@@ -1151,7 +1151,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.34 · un solo «Nuevo certificado»: normal o desde un plan vigente · v13.33 · plan de trabajo: listo para ejecutar, revisiones, avisos y reporte gerencial · v13.32 · plan de trabajo opcional con el mismo formato del certificado · v13.31 · desglose por etapas de un rubro de mano de obra · v13.30 · anular órdenes de pago: permiso propio en Perfiles y la propia el mismo día · v13.29 · contrato y presupuesto en unidades distintas: se mide en la del contrato y se compara por porcentaje · v13.28 · documentación del certificado (cualquier archivo) desde la carga · v13.27 · control del presupuesto más claro (saldo en cantidad, control en guaraníes, detalle del acumulado) · v13.26 · materiales de órdenes de compra y caja chica dentro del rubro del trabajo por administración · muestra si el presupuesto está aprobado por el cliente · también los contratistas dados de alta en Contratos · sector al aprobar · permiso para corregir anticipos · corrección de anticipos y préstamos · sin líneas duplicadas del contrato · caja chica en el trabajo por administración · materiales de órdenes de compra en el trabajo por administración · destino del gasto por línea (contrato, presupuesto o trabajo por administración) · presupuesto en la planilla de avance · nombre del rubro en líneas «mano de obra» · control de líneas repetidas · buscador de trabajos por administración · acceso a Contratos · quién creó cada certificado · subtotales con el precio del contrato · planilla contra contrato o presupuesto · acumulado anterior · fotos en la orden de pago</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.35 · el editor muestra si el contrato tiene plan de trabajo (o cómo crearlo) · v13.34 · un solo «Nuevo certificado»: normal o desde un plan vigente · v13.33 · plan de trabajo: listo para ejecutar, revisiones, avisos y reporte gerencial · v13.32 · plan de trabajo opcional con el mismo formato del certificado · v13.31 · desglose por etapas de un rubro de mano de obra · v13.30 · anular órdenes de pago: permiso propio en Perfiles y la propia el mismo día · v13.29 · contrato y presupuesto en unidades distintas: se mide en la del contrato y se compara por porcentaje · v13.28 · documentación del certificado (cualquier archivo) desde la carga · v13.27 · control del presupuesto más claro (saldo en cantidad, control en guaraníes, detalle del acumulado) · v13.26 · materiales de órdenes de compra y caja chica dentro del rubro del trabajo por administración · muestra si el presupuesto está aprobado por el cliente · también los contratistas dados de alta en Contratos · sector al aprobar · permiso para corregir anticipos · corrección de anticipos y préstamos · sin líneas duplicadas del contrato · caja chica en el trabajo por administración · materiales de órdenes de compra en el trabajo por administración · destino del gasto por línea (contrato, presupuesto o trabajo por administración) · presupuesto en la planilla de avance · nombre del rubro en líneas «mano de obra» · control de líneas repetidas · buscador de trabajos por administración · acceso a Contratos · quién creó cada certificado · subtotales con el precio del contrato · planilla contra contrato o presupuesto · acumulado anterior · fotos en la orden de pago</p>
   </div>
 </div>
 
@@ -13063,7 +13063,18 @@ function ptPlanBox(){
   const cid = String(cs[0].id);
   if(!(cid in PT.vig)){ PT.vig[cid] = null; ptVigentes(cid).then(function(L){ PT.vig[cid] = L; ptPlanBox(); }); box.innerHTML = ''; return; }
   const v = PT.vig[cid];
-  if(!v || !v.length){ box.innerHTML = ''; return; }
+  if(v === null){ box.innerHTML = ''; return; }   // consultando
+  if(!v.length){
+    /* v13.35 · siempre se ve en qué está el contrato respecto al plan (discreto) */
+    if(PT.falta || ed.id){ box.innerHTML = ''; return; }
+    const bor = (PT.lista||[]).filter(function(p){ return p.estado === 'Borrador' && String(p.contrato_id) === cid; })[0];
+    box.innerHTML = '<div class="pt-box non"><span class="pt-ico">📅</span><div class="pt-tx">'+
+      (bor ? '<b>El contrato '+escapeHtml(cs[0].numero||'')+' tiene el plan '+escapeHtml(bor.numero||'')+' en borrador</b><small>Para certificar desde el plan hay que emitirlo. Si no, seguís con el certificado normal contra el contrato.</small>'
+           : '<b>Sin plan de trabajo vigente para '+escapeHtml(cs[0].numero||'este contrato')+'</b><small>Certificás contra el contrato, como siempre. El plan es opcional.</small>')+
+      '</div><div class="pt-acts">'+(bor ? '<button type="button" class="btn-g" data-ptv="abrirbor" data-ptbor="'+bor.id+'">Abrir el borrador</button>'
+                                         : '<button type="button" class="btn-g" data-ptv="crear" data-ptct="'+escapeHtml(cid)+'">＋ Crear plan para este contrato</button>')+'</div></div>';
+    return;
+  }
   const p = v[0];
   box.innerHTML = '<div class="pt-box sug"><span class="pt-ico">📅</span><div class="pt-tx"><b>El contrato '+escapeHtml(cs[0].numero||'')+' tiene el plan de trabajo '+escapeHtml(p.numero)+'</b> · '+fmtFecha(p.desde)+' al '+fmtFecha(p.hasta)+
     '<small>Vincularlo es opcional: el certificado descuenta del contrato y, además, del plan.</small></div>'+
@@ -13083,6 +13094,14 @@ document.addEventListener('click', async function(e){
   }
   if(t.hasAttribute('data-cmp')){ ed.cmp = t.getAttribute('data-cmp'); try{ localStorage.setItem('axc_cert_cmp', ed.cmp); }catch(_){} renderLineas(); return; }
   const a = t.getAttribute('data-ptv');
+  if(a === 'crear' || a === 'abrirbor'){   // v13.35
+    const contra = document.getElementById('edContra').value, ctId = t.getAttribute('data-ptct'), borId = Number(t.getAttribute('data-ptbor'));
+    await cerrarEditor(); if(ed.open) return;
+    if(a === 'abrirbor'){ const p = (PT.lista||[]).filter(function(x){ return x.id === borId; })[0]; if(p) ptEditar(p); return; }
+    await ptNuevo();
+    try{ await ptPrepararContrato(contra, ctId); renderLineas(); }catch(e){ showToast('Elegí el contrato del plan','info', e.message||String(e)); }
+    return;
+  }
   if(a === 'quitar'){
     const r = await axcDialog({ tono:'warn', icono:'📅', titulo:'Quitar el vínculo con '+(ed.planRef ? ed.planRef.numero : 'el plan'), mensaje:'Las cantidades cargadas quedan. El certificado sigue descontando del contrato, pero ya no del plan.', ok:'Quitar vínculo', cancelar:'Dejarlo' });
     if(r.ok){ ed.planRef = null; renderLineas(); }
@@ -13840,6 +13859,7 @@ table.pl-t th.pc,table.pl-t td.pc{background:#F1F6FC}
 table.pl-t td.pc.over{color:#8a5a00}
 .pl-tag.ptp{background:#EAF2FB;color:#0F3B73}.pl-tag.ptf{background:#FFF4DC;color:#8a5a00}.pl-tag.ptx{background:#FDEBD3;color:#8a4b00}
 .pt-box{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-radius:12px;padding:11px 14px;margin:10px 0 12px;border:1px solid}
+.pt-box.non{background:#F7F5F0;border-color:#E4DED2;border-style:dashed;padding:8px 12px}.pt-box.non .pt-ico{font-size:16px;opacity:.75}.pt-box.non .pt-tx{font-size:13px}.pt-box.non .btn-g{padding:6px 12px;font-size:12.5px}
 .pt-box.lnk{background:#EEF4FB;border-color:#B9D1EE}.pt-box.sug{background:#FFF8E6;border-color:#F1D48A}
 .pt-ico{font-size:20px}.pt-tx{flex:1 1 280px;font-size:13.5px;color:var(--text)}.pt-tx small{display:block;color:var(--text-soft);font-size:12px;margin-top:2px}
 .pt-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.pt-acts .btn-g,.pt-acts .btn-ok{padding:8px 14px;font-size:13px}
