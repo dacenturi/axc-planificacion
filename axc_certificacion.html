@@ -1151,7 +1151,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.35 · el editor muestra si el contrato tiene plan de trabajo (o cómo crearlo) · v13.34 · un solo «Nuevo certificado»: normal o desde un plan vigente · v13.33 · plan de trabajo: listo para ejecutar, revisiones, avisos y reporte gerencial · v13.32 · plan de trabajo opcional con el mismo formato del certificado · v13.31 · desglose por etapas de un rubro de mano de obra · v13.30 · anular órdenes de pago: permiso propio en Perfiles y la propia el mismo día · v13.29 · contrato y presupuesto en unidades distintas: se mide en la del contrato y se compara por porcentaje · v13.28 · documentación del certificado (cualquier archivo) desde la carga · v13.27 · control del presupuesto más claro (saldo en cantidad, control en guaraníes, detalle del acumulado) · v13.26 · materiales de órdenes de compra y caja chica dentro del rubro del trabajo por administración · muestra si el presupuesto está aprobado por el cliente · también los contratistas dados de alta en Contratos · sector al aprobar · permiso para corregir anticipos · corrección de anticipos y préstamos · sin líneas duplicadas del contrato · caja chica en el trabajo por administración · materiales de órdenes de compra en el trabajo por administración · destino del gasto por línea (contrato, presupuesto o trabajo por administración) · presupuesto en la planilla de avance · nombre del rubro en líneas «mano de obra» · control de líneas repetidas · buscador de trabajos por administración · acceso a Contratos · quién creó cada certificado · subtotales con el precio del contrato · planilla contra contrato o presupuesto · acumulado anterior · fotos en la orden de pago</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.36 · «Nuevo certificado» siempre con las tres opciones · plan obligatorio u opcional por contrato · comparar contra presupuesto · exceso del plan: aviso · exceso del presupuesto: aviso con motivo · v13.35 · el editor muestra si el contrato tiene plan de trabajo (o cómo crearlo) · v13.34 · un solo «Nuevo certificado»: normal o desde un plan vigente · v13.33 · plan de trabajo: listo para ejecutar, revisiones, avisos y reporte gerencial · v13.32 · plan de trabajo opcional con el mismo formato del certificado · v13.31 · desglose por etapas de un rubro de mano de obra · v13.30 · anular órdenes de pago: permiso propio en Perfiles y la propia el mismo día · v13.29 · contrato y presupuesto en unidades distintas: se mide en la del contrato y se compara por porcentaje · v13.28 · documentación del certificado (cualquier archivo) desde la carga · v13.27 · control del presupuesto más claro (saldo en cantidad, control en guaraníes, detalle del acumulado) · v13.26 · materiales de órdenes de compra y caja chica dentro del rubro del trabajo por administración · muestra si el presupuesto está aprobado por el cliente · también los contratistas dados de alta en Contratos · sector al aprobar · permiso para corregir anticipos · corrección de anticipos y préstamos · sin líneas duplicadas del contrato · caja chica en el trabajo por administración · materiales de órdenes de compra en el trabajo por administración · destino del gasto por línea (contrato, presupuesto o trabajo por administración) · presupuesto en la planilla de avance · nombre del rubro en líneas «mano de obra» · control de líneas repetidas · buscador de trabajos por administración · acceso a Contratos · quién creó cada certificado · subtotales con el precio del contrato · planilla contra contrato o presupuesto · acumulado anterior · fotos en la orden de pago</p>
   </div>
 </div>
 
@@ -1984,6 +1984,7 @@ async function cerrarEditor(){
   document.getElementById('edOv').hidden = true;
   ed.open=false; ed.id=null; ed.med={}; ed.fotos={}; ed.lineas=[]; ed.copiaDe='';
   ed.docs=[]; ed.docsGuardados=[]; ed.docsQuitar=[];   // v13.28
+  ed.sinPlanMotivo = '';   // v13.36
 }
 
 /* v13.8 · Copiar un certificado. Es sólo una ayuda de carga: se arma un
@@ -3167,6 +3168,25 @@ function revisarCertificado(ctx){
   if(exc.length){
     A.push({ campo:'Cantidad', foco:null, lista:exc.map(nombreL),
       txt: exc.length+' trabajo(s) superan el saldo del contrato o del presupuesto. Verificá la medición antes de aprobar.' });
+  }
+  /* v13.36 · plan de trabajo y presupuesto */
+  if(ed.tipo !== 'plan'){
+    if(!ed.planRef) ptObligatorios().forEach(function(c){
+      const v = PT.vig[String(c.id)];
+      if(v && v.length) B.push({ campo:'Plan de trabajo obligatorio', foco:null,
+        txt:'El contrato <b>'+escapeHtml(c.numero||'')+'</b> exige plan de trabajo y tiene el plan <b>'+escapeHtml(v[0].numero||'')+'</b> emitido. Vinculalo con <b>«Vincular y traer lo pendiente»</b> en el recuadro 📅 antes de guardar.' });
+    });
+    if(ed.planRef){
+      const sup = ctx.M.filter(function(x){ const P = ptPI(x.linea); return P && Number(x.cantidad) > P.pend + 1e-6; });
+      if(sup.length) A.push({ campo:'Plan de trabajo', foco:null, lista:sup.map(function(x){ const P = ptPI(x.linea); return nombreL(x)+' · pendiente '+qty(P.pend)+' → medido '+qty(x.cantidad); }),
+        txt: sup.length+' trabajo(s) superan lo pendiente del plan <b>'+escapeHtml(ed.planRef.numero||'')+'</b>. Se certifica igual: el excedente queda registrado como <b>fuera de plan</b> en el reporte gerencial.' });
+      const fue = ctx.M.filter(function(x){ return !ptPI(x.linea); });
+      if(fue.length) I.push({ campo:'Fuera del plan', foco:null, lista:fue.map(nombreL),
+        txt: fue.length+' trabajo(s) no estaban en el plan: descuentan del contrato y del presupuesto, pero no del plan.' });
+    }
+    const sp = ctx.M.filter(presuExcede);
+    if(sp.length) A.push({ campo:'Presupuesto', foco:null, lista:sp.map(nombreL),
+      txt: sp.length+' trabajo(s) del contrato superan <b>lo presupuestado</b> en esa línea. Se puede certificar: al guardar se pide el <b>motivo</b>, que queda en la línea y lo ve la gerencia como <b>fuera de presupuesto</b>.' });
   }
   const adp = ctx.M.filter(function(x){ return x.linea && x.linea.adendaPend; });
   if(adp.length){
@@ -5828,6 +5848,7 @@ function lineaFila(l, contratista){
     })()+
       (m.obs?'<div class="pl-obs">'+escapeHtml(m.obs)+'</div>':'')+'</td>'+
     '<td class="c">'+escapeHtml(unLinea(l))+(uMix(l) ? '<small class="pl-upre" title="'+escapeHtml(uMixAviso(l))+'">presup.: '+qty(l.cant_presup)+' '+escapeHtml(l.unidad)+'</small>' : '')+'</td>'+
+    (ptCols().presu ? ptTdsPresu(l, h, nue) : '')+   // v13.36
     (ptCols().plan ? ptTdsPlan(l, nue) : '')+   // v13.32
     (ptCols().ctr ? (
     '<td class="n">'+(base>0?qty(base):'—')+'</td>'+
@@ -6195,6 +6216,10 @@ async function ctCargar(nombre, excluirCert){
       : CT.todos;
     if(!CT.contratos.length) return;
     const cids = CT.contratos.map(function(x){ return x.id; });
+    try{   // v13.36 · plan de trabajo opcional u obligatorio (sin la columna, todo es opcional)
+      const pt = await sb.from('contratos').select('id,plan_trabajo').in('id', cids);
+      if(!pt.error){ const mp = {}; (pt.data||[]).forEach(function(r){ mp[r.id] = r.plan_trabajo; }); CT.contratos.forEach(function(c){ c.plan_trabajo = mp[c.id] || 'Opcional'; }); }
+    }catch(_){}
     const [it, ad, ce] = await Promise.all([
       sb.from('contrato_items').select('*').in('contrato_id', cids),
       sb.from('contrato_adendas').select('contrato_id,numero,estado').in('contrato_id', cids),
@@ -9901,10 +9926,43 @@ async function guardar(estado){
   if(M.some(function(x){ return x.trabajo_admin; })) await taCargar(true);   // v11.20 · estado al día de cada trabajo
   const _etErr = etValidar();   // v13.31
   if(_etErr.length){ showToast('Revisá las etapas', 'error', _etErr.join(' · ')); return; }
+  const _obl = ed.planRef ? [] : ptObligatorios();   // v13.36
+  for(const c of _obl){ if(!PT.vig[String(c.id)]) PT.vig[String(c.id)] = await ptVigentes(c.id); }
   const rev = revisarCertificado({ contratista:contratista, obraElegida:obraElegida, obras:obras, presus:presus, M:M });
   if(rev.bloquean.length){ await mostrarRevision(rev, true); return; }
   ['edContra','edFecha','edObraFiltro'].forEach(function(id){ const e = document.getElementById(id); if(e) e.classList.remove('campo-falta'); });
   if(rev.avisos.length || rev.info.length){ const seguir = await mostrarRevision(rev, false); if(!seguir) return; }
+  let _sinPlan = null;   // v13.36 · contrato con plan obligatorio y sin plan emitido: se certifica con motivo
+  if(_obl.length){
+    const nums = _obl.map(function(c){ return c.numero || ''; }).join(', ');
+    const r = await axcDialog({ tono:'warn', icono:'📅', titulo:'Certificar sin plan de trabajo',
+      subtitulo:'El plan es obligatorio para '+nums,
+      mensaje:'No hay ningún plan de trabajo emitido para este contrato. Podés certificar igual dejando el motivo: queda registrado en el certificado y se ve en el reporte gerencial.',
+      campo:{ label:'Motivo por el que se certifica sin plan', requerido:true, placeholder:'Ej. trabajo urgente pedido en obra, el plan se emite esta semana', valor:ed.sinPlanMotivo||'' },
+      ok:'Certificar sin plan', cancelar:'Volver' });
+    if(!r.ok) return;
+    ed.sinPlanMotivo = r.valor; _sinPlan = 'Sin plan de trabajo ('+nums+'): '+r.valor;
+  }
+  /* v13.36 · superar lo presupuestado: se avisa y se pide el motivo (uno para todas las líneas) */
+  const _sp = M.filter(function(x){ const m = ed.med[x.key] || {}; return presuExcede(x) && !(m.presMotivo && Number(m.presAvisado) === Number(x.cantidad)); });
+  if(_sp.length){
+    const prev = (_sp.map(function(x){ return (ed.med[x.key]||{}).presMotivo; }).filter(Boolean)[0]) || '';
+    const r = await axcDialog({ tono:'warn', icono:'📋', titulo:'Supera lo presupuestado',
+      subtitulo:_sp.length+' línea(s) del contrato pasan la cantidad del presupuesto',
+      mensaje:'Se puede certificar: el motivo queda en la observación de cada línea y la gerencia lo ve como <b>fuera de presupuesto</b>.',
+      lista:_sp.map(function(x){ const l = x.linea, h = ed.hist[x.key] || { aprob:0, tramite:0 }, fP = fPresu(l), cp = Number(l.cant_presup);
+        return '<b>'+escapeHtml(l.descripcion||'')+'</b>'+(l.rubro_codigo ? ' · '+escapeHtml(l.rubro_codigo) : '')+' · presupuestado '+qty(cp)+' · acumulado con esta medición '+qty((h.aprob + h.tramite + Number(x.cantidad)) * fP)+' '+escapeHtml(l.unidad||''); }),
+      campo:{ label:'Motivo del excedente sobre el presupuesto', requerido:true, placeholder:'Ej. mayor superficie real medida en obra, cambio pedido por el cliente, error de cómputo', valor:prev },
+      ok:'Registrar y guardar', cancelar:'Volver a revisar' });
+    if(!r.ok) return;
+    _sp.forEach(function(x){
+      const m = ed.med[x.key] = ed.med[x.key] || {};
+      m.presMotivo = r.valor; m.presAvisado = Number(x.cantidad);
+      const base = String(m.obs||'').replace(/\s*·?\s*Excede el presupuesto[^·]*/i,'').trim();
+      m.obs = (base ? base+' · ' : '') + 'Excede el presupuesto: ' + r.valor;
+      x.observacion = [m.obs, etResumen(x.key)].filter(Boolean).join(' · ');
+    });
+  }
 
   ed.cargando = true;
   const btnG=document.getElementById('edGuardar');
@@ -9930,6 +9988,8 @@ async function guardar(estado){
         if(ed.motivoReapertura && v.indexOf(ed.motivoReapertura) < 0){
           v = (ed.motivoReapertura + (v ? '\n'+v : ''));
         }
+        v = v.replace(/^📅 Sin plan de trabajo[^\n]*\n?/, '');   // v13.36
+        if(_sinPlan) v = '📅 '+_sinPlan + (v ? '\n'+v : '');
         return v || null;
       })(),
       total: total,
@@ -9937,6 +9997,7 @@ async function guardar(estado){
     };
     cab.medido_por = quien; cab.medido_en = new Date().toISOString();
     if(ed.planRef) cab.plan_id = ed.planRef.id; else if(ed.planPrevio) cab.plan_id = null;   // v13.32 · vínculo opcional con el plan
+    if(_sinPlan) cab.plan_motivo = ed.sinPlanMotivo; else if(ed.planRef) cab.plan_motivo = null;   // v13.36
     // v6.0 · Si todo lo medido pertenece a un mismo contrato, queda registrado
     const _ctr = Array.from(new Set(M.map(function(x){ return x.linea.contrato_numero || ''; }).filter(Boolean)));
     if(_ctr.length === 1){
@@ -9953,6 +10014,7 @@ async function guardar(estado){
     let certId = ed.id;
     if(certId){
       let { error } = await sb.from('certificados').update(cab).eq('id', certId);
+      if(error && /plan_motivo/i.test(error.message||'')){ delete cab.plan_motivo; const r3=await sb.from('certificados').update(cab).eq('id',certId); error=r3.error; }   // v13.36 · sin la columna, el motivo queda en la observación
       if(error && /contrato_id/i.test(error.message||'')){ const c2=Object.assign({},cab); delete c2.contrato_id; const r2=await sb.from('certificados').update(c2).eq('id',certId); error=r2.error; }
       if(error) throw error;
       { const del = await sb.from('certificado_items').delete().eq('certificado_id', certId);
@@ -9961,6 +10023,7 @@ async function guardar(estado){
       cab.creado_por = quien;
       cab.numero = await proximoNumero();
       let { data, error } = await sb.from('certificados').insert(cab).select('id,numero').single();
+      if(error && /plan_motivo/i.test(error.message||'')){ delete cab.plan_motivo; const r3=await sb.from('certificados').insert(cab).select('id,numero').single(); data=r3.data; error=r3.error; }   // v13.36
       if(error && /contrato_id/i.test(error.message||'')){ const c2=Object.assign({},cab); delete c2.contrato_id; const r2=await sb.from('certificados').insert(c2).select('id,numero').single(); data=r2.data; error=r2.error; }
       if(error) throw error;
       certId = data.id;
@@ -12742,7 +12805,8 @@ function ptPintarPeriodo(){
   document.querySelectorAll('#edPeriodoFld [data-ptdur]').forEach(function(b){ b.classList.toggle('on', Number(b.getAttribute('data-ptdur')) === n); });
   if(info) info.textContent = n > 0 ? n+' días · '+fmtFecha(d.value)+' al '+fmtFecha(h.value) : (n < 0 ? '«Hasta» es anterior a «desde»' : '');
 }
-async function ptNuevo(){
+async function ptNuevo(opt){
+  PT.volverCert = !!(opt && opt.desdeCert);   // v13.36 · al emitirlo se ofrece certificarlo
   await abrirEditor(null);
   ptSetModo('plan');
   ed.planDoc = null;
@@ -12952,7 +13016,16 @@ async function ptGuardar(emitir){
     ed.open = false; ed.med = {}; ed.fotos = {}; ed.docs = []; ed.docsGuardados = []; ed.docsQuitar = [];
     await ptCargarLista();
     ptTab('plan');
-    if(emitir){ const p = PT.lista.filter(function(x){ return x.id === id; })[0]; if(p) ptDetalle(p); }
+    if(emitir){
+      const p = PT.lista.filter(function(x){ return x.id === id; })[0];
+      if(p && PT.volverCert){   // v13.36 · se creó desde «Nuevo certificado»
+        PT.volverCert = false;
+        const r = await axcDialog({ tono:'', icono:'📅', titulo:'Plan '+(p.numero||'')+' emitido', subtitulo:'¿Cargás el certificado ahora?',
+          mensaje:'El certificado se abre vinculado al plan y con lo pendiente cargado. Corregí las cantidades con lo que realmente se midió.', ok:'Certificar ahora', cancelar:'Más tarde' });
+        if(r.ok){ ptCertificar(p); return; }
+      }
+      if(p) ptDetalle(p);
+    }
   }catch(e){
     console.error('guardar plan', e);
     showToast('No se pudo guardar el plan', 'error', /plan_trabajo/i.test(e.message||'') ? 'Falta correr el SQL v13.32 del Plan de trabajo en Supabase.' : (e.message||String(e)));
@@ -13003,20 +13076,27 @@ function ptTraerPendiente(){
   });
   showToast(n+' tarea(s) traídas del plan '+R.numero, 'success', 'La medición propuesta es lo pendiente del plan: corregila con lo que realmente mediste'+(cero ? ' · '+cero+' ya cumplida(s)' : '')+(falta ? ' · '+falta+' no están en el contrato elegido' : ''));
 }
-function ptCols(){
-  const lnk = ed.tipo !== 'plan' && !!ed.planRef;
-  const cmp = lnk ? (ed.cmp || 'todo') : 'ctr';
-  return { plan: lnk && cmp !== 'ctr', ctr: !(lnk && cmp === 'plan') };
+function ptColsDe(cmp){   // v13.36 · contrato · plan · presupuesto · contrato y plan · todo
+  if(ed.tipo === 'plan') return { plan:false, ctr:true, presu:false };
+  const lnk = !!ed.planRef, conPresu = CT.items.length > 0;
+  if(!lnk && (cmp === 'plan' || cmp === 'todo')) cmp = 'ctr';
+  const plan = lnk && (cmp === 'plan' || cmp === 'todo' || cmp === 'all');
+  const presu = conPresu && (cmp === 'presu' || cmp === 'all');
+  const ctr = cmp === 'ctr' || cmp === 'todo' || cmp === 'all' || (!plan && !presu);
+  return { plan:plan, ctr:ctr, presu:presu };
 }
-function ptNC(){ const C = ptCols(); return 13 + (C.plan ? 2 : 0) - (C.ctr ? 0 : 3); }
+function ptCols(){ return ptColsDe(ed.cmp || 'todo'); }
+function ptNC(){ const C = ptCols(); return 10 + (C.plan ? 2 : 0) + (C.ctr ? 3 : 0) + (C.presu ? 2 : 0); }
 function ptPI(l){ return (ed.tipo !== 'plan' && ed.planRef && l && l.contrato_item_id) ? (ed.planRef.porCi[String(l.contrato_item_id)] || null) : null; }
 function plHeadHTML(){
   const C = ptCols(), P = ed.tipo === 'plan';
   return '<tr class="pl-g"><th colspan="3"></th>'+
+    (C.presu ? '<th colspan="2" class="gR">PRESUPUESTO</th>' : '')+   // v13.36
     (C.plan ? '<th colspan="2" class="gP">PLAN '+escapeHtml(ed.planRef.numero||'')+'</th>' : '')+
     '<th colspan="'+(C.ctr ? 4 : 1)+'" class="g1">'+(P ? 'PLANIFICACIÓN' : 'MEDICIÓN')+'</th>'+
     '<th colspan="3" class="g2">'+(P ? 'AVANCE PROYECTADO' : 'AVANCE')+'</th><th colspan="3" class="g3">'+(P ? 'A PAGAR SI SE CUMPLE' : 'A PAGAR')+'</th></tr>'+
     '<tr><th></th><th>Rubro · trabajo</th><th class="c">Unid.</th>'+
+    (C.presu ? '<th class="n pr">Presupuestado</th><th class="n pr">Disp. presup.</th>' : '')+
     (C.plan ? '<th class="n pc">Planificado</th><th class="n pc">Pendiente</th>' : '')+
     (C.ctr ? '<th class="n">'+(CT.items.length?'Contratado':'Presupuestado')+'</th><th class="n">Acum. ant.</th><th class="n">Disponible</th>' : '')+
     '<th class="n">'+(P ? 'A ejecutar · fecha' : 'Medición')+'</th>'+
@@ -13046,39 +13126,63 @@ function ptCeldaFecha(k, m){
 function ptPlanBox(){
   const box = document.getElementById('edPlanBox'); if(!box) return;
   if(!ed.open || ed.tipo === 'plan'){ box.innerHTML = ''; return; }
+  const cmp = ed.cmp || 'todo';
+  const seg = function(ops){   // v13.36 · «Comparar contra»
+    const C = ptCols(), act = ops.filter(function(o){ const c = ptColsDe(o[0]); return c.plan === C.plan && c.ctr === C.ctr && c.presu === C.presu; })[0];
+    return '<span class="pt-cmp-l">Comparar contra</span><div class="pt-seg" role="group">'+ops.map(function(o){ return '<button type="button" data-cmp="'+o[0]+'" class="'+(act && act[0]===o[0]?'on':'')+'">'+o[1]+'</button>'; }).join('')+'</div>';
+  };
+  const conPresu = CT.items.length > 0;
+  const opsLnk = [['ctr','Contrato'],['plan','Plan']].concat(conPresu ? [['presu','Presupuesto']] : []).concat([['todo','Contrato y plan']]).concat(conPresu ? [['all','Todo']] : []);
+  const opsSin = conPresu ? [['ctr','Contrato'],['presu','Presupuesto'],['all','Ambos']] : [];
+  const nota = ed.vista !== 'planilla' ? '<div class="pt-nota">La comparación se ve en la vista <b>🧮 Planilla</b>.</div>' : '';
+  const obl = ptObligatorios();
+  const tagObl = function(cid){ return obl.some(function(c){ return String(c.id) === String(cid); }) ? '<span class="pt-obl" title="Definido en Contratos: el certificado de este contrato se vincula a un plan de trabajo">Plan obligatorio</span>' : ''; };
   if(ed.planRef){
     const R = ed.planRef, cis = Object.keys(R.porCi);
     const pendGs = cis.reduce(function(s, ci){ const P = R.porCi[ci]; return s + P.pend * P.precio; }, 0);
-    const cmp = ed.cmp || 'todo';
     box.innerHTML = '<div class="pt-box lnk"><span class="pt-ico">📅</span><div class="pt-tx"><b>Vinculado al plan '+escapeHtml(R.numero)+'</b> · '+fmtFecha(R.desde)+' al '+fmtFecha(R.hasta)+
-      '<small>'+cis.length+' tarea(s) · pendiente del plan '+gs(pendGs)+' · descuenta del plan cuando se aprueba (y del contrato, como siempre)</small></div>'+
-      '<div class="pt-acts"><span class="pt-cmp-l">Comparar contra</span><div class="pt-seg" role="group">'+
-        [['ctr','Contrato'],['plan','Plan'],['todo','Contrato y plan']].map(function(o){ return '<button type="button" data-cmp="'+o[0]+'" class="'+(cmp===o[0]?'on':'')+'">'+o[1]+'</button>'; }).join('')+
-      '</div><button type="button" class="btn-g" data-ptv="traer">Traer lo pendiente</button><button type="button" class="btn-g" data-ptv="quitar" title="El certificado sigue descontando del contrato; deja de descontar del plan">Quitar vínculo</button></div></div>'+
-      (ed.vista !== 'planilla' ? '<div class="pt-nota">La comparación contra el plan se ve en la vista <b>🧮 Planilla</b>.</div>' : '');
+      '<small>'+cis.length+' tarea(s) · pendiente del plan '+gs(pendGs)+' · al aprobarse descuenta del plan, del contrato y del presupuesto</small></div>'+
+      '<div class="pt-acts">'+seg(opsLnk)+'<button type="button" class="btn-g" data-ptv="traer">Traer lo pendiente</button>'+(obl.length ? '' : '<button type="button" class="btn-g" data-ptv="quitar" title="El certificado sigue descontando del contrato; deja de descontar del plan">Quitar vínculo</button>')+'</div></div>'+nota;
     return;
   }
+  const barra = opsSin.length && ed.vista === 'planilla' ? '<div class="pt-cmpbar">'+seg(opsSin)+'</div>' : '';
   const cs = ctSelContratos();
-  if(cs.length !== 1){ box.innerHTML = ''; return; }
+  if(cs.length !== 1){ box.innerHTML = barra; return; }
   const cid = String(cs[0].id);
-  if(!(cid in PT.vig)){ PT.vig[cid] = null; ptVigentes(cid).then(function(L){ PT.vig[cid] = L; ptPlanBox(); }); box.innerHTML = ''; return; }
+  if(!(cid in PT.vig)){ PT.vig[cid] = null; ptVigentes(cid).then(function(L){ PT.vig[cid] = L; ptPlanBox(); }); box.innerHTML = barra; return; }
   const v = PT.vig[cid];
-  if(v === null){ box.innerHTML = ''; return; }   // consultando
+  if(v === null){ box.innerHTML = barra; return; }   // consultando
   if(!v.length){
     /* v13.35 · siempre se ve en qué está el contrato respecto al plan (discreto) */
-    if(PT.falta || ed.id){ box.innerHTML = ''; return; }
+    if(PT.falta || ed.id){ box.innerHTML = barra; return; }
     const bor = (PT.lista||[]).filter(function(p){ return p.estado === 'Borrador' && String(p.contrato_id) === cid; })[0];
-    box.innerHTML = '<div class="pt-box non"><span class="pt-ico">📅</span><div class="pt-tx">'+
-      (bor ? '<b>El contrato '+escapeHtml(cs[0].numero||'')+' tiene el plan '+escapeHtml(bor.numero||'')+' en borrador</b><small>Para certificar desde el plan hay que emitirlo. Si no, seguís con el certificado normal contra el contrato.</small>'
-           : '<b>Sin plan de trabajo vigente para '+escapeHtml(cs[0].numero||'este contrato')+'</b><small>Certificás contra el contrato, como siempre. El plan es opcional.</small>')+
+    const esObl = !!tagObl(cid);
+    box.innerHTML = '<div class="pt-box non'+(esObl ? ' obl' : '')+'"><span class="pt-ico">📅</span><div class="pt-tx">'+
+      (bor ? '<b>El contrato '+escapeHtml(cs[0].numero||'')+' tiene el plan '+escapeHtml(bor.numero||'')+' en borrador</b>'+tagObl(cid)+'<small>Para certificar desde el plan hay que emitirlo.'+(esObl ? ' Si certificás sin plan, al guardar se pide el motivo.' : ' Si no, seguís con el certificado normal contra el contrato.')+'</small>'
+           : '<b>Sin plan de trabajo vigente para '+escapeHtml(cs[0].numero||'este contrato')+'</b>'+tagObl(cid)+'<small>'+(esObl ? 'Este contrato exige plan: creá uno, o al guardar se pide el motivo por el que se certifica sin plan.' : 'Certificás contra el contrato, como siempre. El plan es opcional.')+'</small>')+
       '</div><div class="pt-acts">'+(bor ? '<button type="button" class="btn-g" data-ptv="abrirbor" data-ptbor="'+bor.id+'">Abrir el borrador</button>'
-                                         : '<button type="button" class="btn-g" data-ptv="crear" data-ptct="'+escapeHtml(cid)+'">＋ Crear plan para este contrato</button>')+'</div></div>';
+                                         : '<button type="button" class="btn-g" data-ptv="crear" data-ptct="'+escapeHtml(cid)+'">＋ Crear plan para este contrato</button>')+'</div></div>'+barra;
     return;
   }
   const p = v[0];
-  box.innerHTML = '<div class="pt-box sug"><span class="pt-ico">📅</span><div class="pt-tx"><b>El contrato '+escapeHtml(cs[0].numero||'')+' tiene el plan de trabajo '+escapeHtml(p.numero)+'</b> · '+fmtFecha(p.desde)+' al '+fmtFecha(p.hasta)+
-    '<small>Vincularlo es opcional: el certificado descuenta del contrato y, además, del plan.</small></div>'+
-    '<div class="pt-acts"><button type="button" class="btn-ok" data-ptv="traer" data-ptid="'+p.id+'">Vincular y traer lo pendiente</button><button type="button" class="btn-g" data-ptv="solo" data-ptid="'+p.id+'">Solo vincular</button></div></div>';
+  box.innerHTML = '<div class="pt-box sug"><span class="pt-ico">📅</span><div class="pt-tx"><b>El contrato '+escapeHtml(cs[0].numero||'')+' tiene el plan de trabajo '+escapeHtml(p.numero)+'</b> · '+fmtFecha(p.desde)+' al '+fmtFecha(p.hasta)+tagObl(cid)+
+    '<small>'+(tagObl(cid) ? 'Este contrato exige vincular el certificado al plan.' : 'Vincularlo es opcional: el certificado descuenta del contrato y, además, del plan.')+'</small></div>'+
+    '<div class="pt-acts"><button type="button" class="btn-ok" data-ptv="traer" data-ptid="'+p.id+'">Vincular y traer lo pendiente</button><button type="button" class="btn-g" data-ptv="solo" data-ptid="'+p.id+'">Solo vincular</button></div></div>'+barra;
+}
+/* v13.36 · línea del contrato que, con esta medición, supera lo presupuestado */
+function presuExcede(x){
+  const l = x && x.linea; if(!l || l.libre || !x.contrato_item_id || !(Number(l.cant_presup) > 0)) return false;
+  const h = ed.hist[x.key] || { aprob:0, tramite:0 };
+  return (h.aprob + h.tramite + Number(x.cantidad)) * fPresu(l) > Number(l.cant_presup) + 1e-6;
+}
+/* v13.36 · contratos elegidos que exigen plan de trabajo (se define en Contratos) */
+function ptObligatorios(){ return ctSelContratos().filter(function(c){ return c.plan_trabajo === 'Obligatorio'; }); }
+/* v13.36 · columnas de la planilla presupuesto */
+function ptTdsPresu(l, h, nue){
+  if(l.libre || !(Number(l.cant_presup) > 0)) return '<td class="n pr">—</td><td class="n pr">—</td>';
+  const fP = fPresu(l), cp = Number(l.cant_presup), ant = (h.aprob + h.tramite) * fP, disp = cp - ant;
+  const u = uMix(l) ? '<small class="pl-upre">'+escapeHtml(l.unidad||'')+'</small>' : '';
+  return '<td class="n pr">'+qty(cp)+u+'</td><td class="n pr'+(ant + nue * fP > cp + 1e-6 ? ' over' : '')+(disp <= 0 ? ' sin' : '')+'"><b>'+qty(disp)+'</b>'+u+'</td>';
 }
 document.addEventListener('click', async function(e){
   const t = e.target.closest && e.target.closest('[data-ptv],[data-cmp],[data-ptdur],[data-dt],[data-rs],[data-ptav],[data-ptrep]');
@@ -13708,7 +13812,7 @@ function ptRepPDF(R){
 async function ptElegirNuevo(){
   let vig = [];
   try{ if(!PT.cargado) await ptCargarLista(); vig = (PT.lista||[]).filter(ptVigente); }catch(e){ vig = []; }
-  if(PT.falta || !vig.length) return abrirEditor(null);   // sin planes vigentes: directo al certificado de siempre
+  if(PT.falta) return abrirEditor(null);   // v13.36 · el selector se muestra siempre (salvo que la base no tenga planes)
   vig.sort(function(a, b){ return String(a.hasta).localeCompare(String(b.hasta)); });
   const hoy = ptHoy();
   const fila = function(p){
@@ -13722,20 +13826,22 @@ async function ptElegirNuevo(){
   ov.innerHTML = '<div class="ptc-box" role="dialog" aria-label="Nuevo certificado">'+
     '<div class="ptc-h"><div><b>Nuevo certificado</b><span>Elegí cómo cargarlo</span></div><button type="button" class="ptc-x" data-ptcx aria-label="Cerrar">&times;</button></div>'+
     '<button type="button" class="ptc-op ptc-normal" data-ptcn><span class="ptc-ic">📄</span><span class="ptc-tx"><b>Certificado normal</b><small>Contra el contrato, como siempre</small></span><kbd>Enter</kbd></button>'+
-    '<div class="ptc-sec"><span>📅 Desde un plan de trabajo vigente</span><small>'+vig.length+' plan'+(vig.length>1?'es':'')+' · el certificado se abre vinculado y con lo pendiente</small></div>'+
+    '<div class="ptc-sec"><span>📅 Desde un plan de trabajo</span><small>'+(vig.length ? vig.length+' plan'+(vig.length>1?'es':'')+' emitido'+(vig.length>1?'s':'')+' · el certificado se abre vinculado y con lo pendiente' : 'el certificado descuenta del plan, del contrato y del presupuesto')+'</small></div>'+
     (vig.length > 5 ? '<input type="text" class="ptc-bus" placeholder="Buscar plan, contratista, contrato u obra…" data-ptcb>' : '')+
-    '<div class="ptc-lista">'+vig.map(fila).join('')+'</div>'+
-    '<div class="ptc-f"><button type="button" class="ptc-link" data-ptcnew>¿Programar el período primero? <b>Crear un plan de trabajo</b></button></div>'+
+    (vig.length ? '<div class="ptc-lista">'+vig.map(fila).join('')+'</div>'
+                : '<div class="ptc-vacio"><b>No hay planes de trabajo emitidos</b><span>Creá uno abajo o seguí con el certificado normal. Un plan en borrador aparece acá cuando se emite.</span></div>')+
+    '<button type="button" class="ptc-op ptc-crear" data-ptcnew><span class="ptc-ic">＋</span><span class="ptc-tx"><b>Crear plan de trabajo primero</b><small>Programás el período; al emitirlo podés certificarlo en el momento</small></span></button>'+
+    '<div class="ptc-f"><small>Los certificados aprobados descuentan del <b>contrato</b> y del <b>presupuesto</b>; si están vinculados, también del <b>plan</b>.</small></div>'+
   '</div>';
   document.body.appendChild(ov);
   const cerrar = function(){ document.removeEventListener('keydown', tecla); ov.remove(); };
-  const tecla = function(ev){ if(ev.key === 'Escape') cerrar(); else if(ev.key === 'Enter' && !(ev.target && ev.target.closest && ev.target.closest('.ptc-plan,.ptc-link,[data-ptcb]'))){ ev.preventDefault(); cerrar(); abrirEditor(null); } };
+  const tecla = function(ev){ if(ev.key === 'Escape') cerrar(); else if(ev.key === 'Enter' && !(ev.target && ev.target.closest && ev.target.closest('.ptc-plan,.ptc-link,.ptc-crear,[data-ptcb]'))){ ev.preventDefault(); cerrar(); abrirEditor(null); } };
   document.addEventListener('keydown', tecla);
   ov.addEventListener('click', function(ev){
     const t = ev.target;
     if(t === ov || t.closest('[data-ptcx]')){ cerrar(); return; }
     if(t.closest('[data-ptcn]')){ cerrar(); abrirEditor(null); return; }
-    if(t.closest('[data-ptcnew]')){ cerrar(); ptNuevo(); return; }
+    if(t.closest('[data-ptcnew]')){ cerrar(); ptNuevo({ desdeCert:true }); return; }
     const b = t.closest('[data-ptcp]');
     if(b){ const p = PT.lista.filter(function(x){ return x.id === Number(b.getAttribute('data-ptcp')); })[0]; cerrar(); if(p) ptCertificar(p); }
   });
@@ -13860,6 +13966,13 @@ table.pl-t td.pc.over{color:#8a5a00}
 .pl-tag.ptp{background:#EAF2FB;color:#0F3B73}.pl-tag.ptf{background:#FFF4DC;color:#8a5a00}.pl-tag.ptx{background:#FDEBD3;color:#8a4b00}
 .pt-box{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-radius:12px;padding:11px 14px;margin:10px 0 12px;border:1px solid}
 .pt-box.non{background:#F7F5F0;border-color:#E4DED2;border-style:dashed;padding:8px 12px}.pt-box.non .pt-ico{font-size:16px;opacity:.75}.pt-box.non .pt-tx{font-size:13px}.pt-box.non .btn-g{padding:6px 12px;font-size:12.5px}
+.pt-box.non.obl{background:#FFF8E6;border-color:#F1D48A;border-style:solid}
+.pt-obl{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:#0F3B73;color:#fff;font-size:10.5px;font-weight:700;vertical-align:1px}
+.pt-cmpbar{display:flex;align-items:center;gap:8px;justify-content:flex-end;margin:-4px 0 10px}
+table.pl-t th.gR{background:#EEF0E6;color:#4d5320}table.pl-t th.pr,table.pl-t td.pr{background:#FAFAF4}table.pl-t td.pr.over{color:#8a5a00}table.pl-t td.pr.sin{color:#9b2c2c}
+.ptc-vacio{margin:2px 18px 8px;padding:12px 14px;border:1.5px dashed var(--border);border-radius:10px;background:#FAFBFC;display:flex;flex-direction:column;gap:2px}.ptc-vacio b{font-size:13px;color:var(--text-soft)}.ptc-vacio span{font-size:12px;color:var(--text-muted)}
+.ptc-op.ptc-crear{margin-top:8px;border-style:dashed}.ptc-op.ptc-crear .ptc-ic{color:var(--navy);font-weight:700}
+.ptc-f small{font-size:11.5px;color:var(--text-muted)}
 .pt-box.lnk{background:#EEF4FB;border-color:#B9D1EE}.pt-box.sug{background:#FFF8E6;border-color:#F1D48A}
 .pt-ico{font-size:20px}.pt-tx{flex:1 1 280px;font-size:13.5px;color:var(--text)}.pt-tx small{display:block;color:var(--text-soft);font-size:12px;margin-top:2px}
 .pt-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.pt-acts .btn-g,.pt-acts .btn-ok{padding:8px 14px;font-size:13px}
