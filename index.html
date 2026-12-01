@@ -122,6 +122,7 @@ body::before{
 .app-card.cert .app-icon-wrap{background:rgba(129,140,248,.12);color:#818cf8}
 .app-title{font-family:'Syne',sans-serif;font-weight:700;font-size:16px;letter-spacing:-.3px;margin-bottom:6px}
 .app-desc{color:var(--text2);font-size:13px;line-height:1.55;flex-grow:1;margin-bottom:14px}
+.app-alert{margin:-4px 0 12px;padding:7px 10px;border-radius:8px;background:rgba(240,165,0,.12);border:1px solid rgba(240,165,0,.35);color:var(--acc3,#f0a500);font-size:12px;font-weight:700;line-height:1.4}
 .app-meta{display:flex;align-items:center;justify-content:space-between;padding-top:12px;border-top:1px solid var(--border2)}
 .app-badge{font-size:10.5px;font-weight:600;letter-spacing:.3px;color:var(--text3);text-transform:uppercase}
 .app-arrow{font-size:14px;color:var(--text3);transition:transform .2s,color .2s;display:flex;align-items:center}
@@ -920,6 +921,28 @@ async function _bootPortal(user){
   _loadPerfil(user.id);
 }
 
+
+/* ★ 01/12/2026 ★ Avisos de los planes de trabajo (Certificación) en su tarjeta.
+   Admin ve todos; el residente, los que creó. Si la tabla no existe, no muestra nada. */
+async function _ptAvisoPortal(perfil){
+  try{
+    const card = document.querySelector('a.app-card.cert'); if(!card || card.querySelector('.app-alert')) return;
+    const { data, error } = await _SB.from('plan_trabajo').select('numero,hasta,estado,creado_por').in('estado', ['Emitido','En ejecución']);
+    if(error || !data || !data.length) return;
+    const esAdmin = perfil && perfil.rol === 'admin';
+    const yo = [perfil && perfil.residente, perfil && perfil.nombre].filter(Boolean).map(function(s){ return String(s).toLowerCase(); });
+    const L = esAdmin ? data : data.filter(function(p){ const c = String(p.creado_por || '').toLowerCase(); return yo.some(function(n){ return c.indexOf(n) >= 0; }); });
+    const iso = function(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+    const h = new Date(), hoy = iso(h), en3 = iso(new Date(h.getFullYear(), h.getMonth(), h.getDate()+3));
+    const venc = L.filter(function(p){ return String(p.hasta).slice(0,10) < hoy; }).length;
+    const porv = L.filter(function(p){ const d = String(p.hasta).slice(0,10); return d >= hoy && d <= en3; }).length;
+    if(!venc && !porv) return;
+    const el = document.createElement('div'); el.className = 'app-alert';
+    el.textContent = [venc ? '⏰ '+venc+' plan'+(venc>1?'es':'')+' de trabajo por cerrar' : '', porv ? '📅 '+porv+' termina'+(porv>1?'n':'')+' en 3 días' : ''].filter(Boolean).join(' · ');
+    card.querySelector('.app-meta').before(el);
+  }catch(e){}
+}
+
 async function _loadPerfil(userId){
   try{
     const { data } = await _SB.from('perfiles')
@@ -928,6 +951,7 @@ async function _loadPerfil(userId){
       .maybeSingle();
     if(data){
       const esAdmin = data.rol === 'admin';
+      _ptAvisoPortal(data);   // ★ 01/12/2026 ★ planes de trabajo
       const roleLbl = esAdmin ? 'Admin' : (data.residente || 'Residente');
       document.getElementById('user-role').textContent = '· ' + roleLbl;
       if(data.nombre && data.nombre !== 'Administrador AXC'){
