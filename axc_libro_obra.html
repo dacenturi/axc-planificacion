@@ -142,6 +142,7 @@ html[data-theme="dark"] .a-ok{background:#0f3d22;color:#bbf7d0}
 .pt-lista{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .pt-gr{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:13px;margin-top:8px;padding:6px 2px;border-bottom:1px solid var(--line)}.pt-gr span{margin-left:auto;font-size:12px;opacity:.75}
 .pt-it{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.pt-hoy{color:#0F5132;font-weight:800}
 .pt-it input{width:18px;height:18px;margin-top:2px;flex:none}.pt-it.ya{opacity:.6;cursor:default}
 .pt-tx{display:flex;flex-direction:column;min-width:0}.pt-tx small{font-size:12px;opacity:.8;margin-top:2px}.pt-tx i{color:#c0392b;font-style:normal;font-weight:700}
 .pt-chip{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:rgba(31,95,168,.12);color:#1F5FA8;margin-top:3px}
@@ -490,7 +491,7 @@ input[type=file]{display:none}
    señal), catálogos compartidos (tabla listas) y PDF con el formato
    del Informe Diario de Trabajo.
    ================================================================ */
-const VERSION = 'v2.2.0-plan-trabajo';
+const VERSION = 'v2.3.0-plan-dias';
 
 /* ---- CONFIG: copiar los dos valores de axc_residente.html ------ */
 const SB_URL   = 'https://zvucnezwhgfgupasgqnd.supabase.co';
@@ -925,9 +926,14 @@ async function traerDelPlanTrabajo(){
   const claves = obras.map(claveObra);
   const planes = (r.data || []).filter(p => claves.includes(claveObra(p.obra)));
   if (!planes.length){ toast('No hay planes de trabajo vigentes para esta obra el ' + fecha.split('-').reverse().join('/') + '.', 4500); return; }
-  const ri = await sb.from('plan_trabajo_items').select('id,plan_id,rubro_codigo,descripcion,unidad,cantidad,sector,fecha_prop,restricciones,orden').in('plan_id', planes.map(p => p.id));
+  const ri = await sb.from('plan_trabajo_items').select('*').in('plan_id', planes.map(p => p.id));   // v2.3 · incluye los días programados
   if (ri.error){ toast('No se pudieron leer las tareas del plan: ' + ri.error.message, 6000); return; }
-  const items = (ri.data || []).sort((a, b) => (a.plan_id - b.plan_id) || ((a.orden | 0) - (b.orden | 0)));
+  const _prog = it => { const ini = it.fecha_prop ? String(it.fecha_prop).slice(0, 10) : '', nd = Math.max(1, Number(it.dias || (it.restricciones && it.restricciones.dias)) || 1);
+    if (!ini) return null; const f = new Date(ini + 'T12:00:00'); f.setDate(f.getDate() + nd - 1); const fin = f.toISOString().slice(0, 10);
+    const di = Math.round((new Date(fecha + 'T12:00:00') - new Date(ini + 'T12:00:00')) / 864e5) + 1;
+    return { ini, fin, nd, hoy: fecha >= ini && fecha <= fin, di }; };
+  const items = (ri.data || []).map(it => Object.assign(it, { _pg: _prog(it) }))
+    .sort((a, b) => (a.plan_id - b.plan_id) || ((b._pg && b._pg.hoy ? 1 : 0) - (a._pg && a._pg.hoy ? 1 : 0)) || ((a.orden | 0) - (b.orden | 0)));   // lo programado para el día, primero
   const inf = {};
   try {
     const rl = await sb.from('libro_actividades').select('plan_item_id,cantidad_dia,asiento_id').in('plan_item_id', items.map(i => i.id));
@@ -941,13 +947,14 @@ async function traerDelPlanTrabajo(){
   let html = '', ult = null;
   PT_SEL.forEach((x, i) => {
     if (x.p.id !== ult){ ult = x.p.id; html += '<div class="pt-gr"><b>📅 ' + esc(x.p.numero) + (Number(x.p.revision) > 0 ? ' rev. ' + x.p.revision : '') + '</b> · ' + esc(x.p.contratista || '') + ' · ' + esc(x.p.contrato_numero || '') + '<span>' + x.p.desde.split('-').reverse().join('/') + ' al ' + x.p.hasta.split('-').reverse().join('/') + '</span></div>'; }
-    const rs = x.it.restricciones, falta = rs ? [!rs.m ? 'material' : '', !rs.f ? 'frente' : '', !rs.p ? 'personal' : ''].filter(Boolean) : [];
-    const hoyProp = x.it.fecha_prop && String(x.it.fecha_prop).slice(0, 10) === fecha;
+    const rs = x.it.restricciones, est = !rs ? '' : (rs.estado != null ? rs.estado : (rs.m && rs.f && rs.p ? 'lista' : (!rs.m && !rs.f && !rs.p ? '' : (!rs.m ? 'material' : (!rs.f ? 'frente' : 'personal')))));
+    const falta = { material: 'falta material', frente: 'frente ocupado', personal: 'falta personal' }[est] || '';
+    const pg = x.it._pg, hoyProp = !!(pg && pg.hoy), fd = s => s.split('-').reverse().join('/').slice(0, 5);
     html += '<label class="pt-it' + (x.ya ? ' ya' : '') + '"><input type="checkbox" data-pti="' + i + '"' + (x.ya ? ' disabled checked' : (hoyProp ? ' checked' : '')) + '>' +
       '<span class="pt-tx"><b>' + esc((x.it.rubro_codigo ? x.it.rubro_codigo + ' ' : '') + (x.it.descripcion || '')) + '</b>' +
       '<small>Plan ' + nf(x.it.cantidad) + ' ' + esc(x.it.unidad || '') + (x.inf ? ' · informado en otros días ' + nf(x.inf) : '') +
-      (x.it.fecha_prop ? ' · fecha propuesta ' + String(x.it.fecha_prop).slice(0, 10).split('-').reverse().join('/') + (hoyProp ? ' (hoy)' : '') : '') +
-      (x.it.sector ? ' · ' + esc(x.it.sector) : '') + (falta.length ? ' · <i>falta ' + falta.join(', ') + '</i>' : '') + (x.ya ? ' · ya está en el asiento' : '') + '</small></span></label>';
+      (pg ? (hoyProp ? ' · <b class="pt-hoy">programada hoy' + (pg.nd > 1 ? ' · día ' + pg.di + ' de ' + pg.nd : '') + '</b>' : ' · programada ' + fd(pg.ini) + (pg.nd > 1 ? ' → ' + fd(pg.fin) : '')) : '') +
+      (x.it.sector ? ' · ' + esc(x.it.sector) : '') + (falta ? ' · <i>' + falta + '</i>' : '') + (x.ya ? ' · ya está en el asiento' : '') + '</small></span></label>';
   });
   $('pt-lista').innerHTML = html;
   $('sh-pt').classList.add('on');
