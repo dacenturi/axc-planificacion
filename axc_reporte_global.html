@@ -356,6 +356,13 @@ tr.row-imprevista td{background-image:linear-gradient(90deg,rgba(255,107,53,.10)
 .rgc-allday{display:grid;border-bottom:1px solid var(--border)}
 .rgc-allday .lab{font-size:10px;color:var(--text3);padding:6px;text-align:right}
 .rgc-allday .cell{border-left:1px solid var(--border2);padding:3px;display:flex;flex-direction:column;gap:2px;min-height:26px;min-width:0}
+/* ★ 01/12/2026 ★ Planes de trabajo en el calendario */
+.rgc-ptgl{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;background-image:none!important;padding-right:14px!important}
+.rgc-ptlink{color:var(--accent);font-weight:700}
+.rgc-ptgl input{accent-color:#1F5FA8;width:15px;height:15px}
+.rgc-ptev{background:transparent!important;color:var(--text)!important;border:1.5px dashed var(--ptc)!important;border-left:4px solid var(--ptc)!important}
+.rgc-mo .chip.rgc-ptev{padding:1px 5px;font-size:10.5px}
+.ag-it.rgc-ptev{border-radius:10px}
 .rgc-ad{max-width:100%;border:0;border-radius:6px;font:600 11.5px Mulish,sans-serif;padding:3px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-align:left}
 .rgc-body{display:grid;position:relative}
 .rgc-hours{position:relative}
@@ -802,6 +809,7 @@ tr.row-imprevista td{background-image:linear-gradient(90deg,rgba(255,107,53,.10)
             <select class="rgc-pill" id="rgc-sel-view" aria-label="Vista" onchange="rgcSetView(this.value)">
               <option value="day">Día</option><option value="week">Semana</option><option value="month">Mes</option><option value="agenda">Agenda</option>
             </select>
+            <label class="rgc-pill rgc-ptgl" title="Mostrar las tareas de los planes de trabajo de Certificación en su fecha propuesta"><input type="checkbox" id="rgc-pt" onchange="rgcPtToggle(this.checked)"> 📅 Planes de trabajo</label>
             <button type="button" class="rgc-pdfbtn" onclick="rgcPdfVista()" title="PDF de la semana que estás viendo (en vista Mes: todas las semanas del mes)">📄 PDF calendario</button>
           </div>
           <div class="rgc-leyline" id="rgc-leyline"></div>
@@ -4455,8 +4463,95 @@ function _rgcLab(x,s){
 }
 
 // ───────────── Render principal ─────────────
+
+/* ═══ ★ 01/12/2026 ★ Planes de trabajo (Certificación) en el calendario ═══
+   Muestra las tareas de los planes emitidos en su fecha propuesta. Las que
+   no tienen fecha se agrupan en el último día del plan («cierre del plan»).
+   Solo lectura: el plan se maneja desde Certificación.                      */
+const RGC_PT = { on:(function(){ try{ return localStorage.getItem('rgc_pt') === '1'; }catch(e){ return false; } })(), cargado:false, cargando:false, falta:false, ev:[] };
+const RGC_PT_COL = { ok:'#2E7D3E', pend:'#1F5FA8', venc:'#C0392B', no:'#8E44AD' };
+const RGC_PT_TXT = { ok:'Cumplida', pend:'Pendiente', venc:'Fecha vencida', no:'No cumplida' };
+async function rgcPtCargar(){
+  if(RGC_PT.cargado || RGC_PT.cargando) return;
+  RGC_PT.cargando = true;
+  try{
+    const rp = await _SB.from('plan_trabajo').select('id,numero,revision,contratista,contrato_numero,obra,desde,hasta,estado').in('estado',['Emitido','En ejecución','Cerrado']);
+    if(rp.error) throw rp.error;
+    const planes = rp.data || [], ev = [];
+    if(planes.length){
+      const ids = planes.map(p => p.id), porPlan = {};
+      planes.forEach(p => { porPlan[p.id] = p; });
+      const ri = await _SB.from('plan_trabajo_items').select('id,plan_id,rubro_codigo,descripcion,unidad,cantidad,sector,fecha_prop,restricciones,causa').in('plan_id', ids);
+      if(ri.error) throw ri.error;
+      const apr = {};
+      try{
+        const rc = await _SB.from('certificados').select('id,estado').in('plan_id', ids);
+        const ok = (rc.data || []).filter(c => c.estado === 'Aprobado').map(c => c.id);
+        if(ok.length){ const rci = await _SB.from('certificado_items').select('plan_item_id,cantidad').in('certificado_id', ok);
+          (rci.data || []).forEach(x => { if(x.plan_item_id) apr[x.plan_item_id] = (apr[x.plan_item_id] || 0) + (Number(x.cantidad) || 0); }); }
+      }catch(e){}
+      const hoy = _rgcISO(_rgcHoy()), sinF = {};
+      (ri.data || []).forEach(it => {
+        const p = porPlan[it.plan_id]; if(!p) return;
+        const q = Number(it.cantidad) || 0, a = apr[it.id] || 0, cum = q > 0 && a >= q - 1e-6;
+        if(!it.fecha_prop){ (sinF[p.id] = sinF[p.id] || []).push(Object.assign({ _a:a, _ok:cum }, it)); return; }
+        const d = String(it.fecha_prop).slice(0,10);
+        ev.push({ tipo:'tarea', d, p, it, a, q, st: cum ? 'ok' : (it.causa ? 'no' : (d < hoy && p.estado !== 'Cerrado' ? 'venc' : 'pend')) });
+      });
+      Object.keys(sinF).forEach(pid => {
+        const p = porPlan[pid], L = sinF[pid], d = String(p.hasta).slice(0,10), todas = L.every(x => x._ok);
+        ev.push({ tipo:'cierre', d, p, items:L, st: todas ? 'ok' : (p.estado === 'Cerrado' ? 'no' : (d < hoy ? 'venc' : 'pend')) });
+      });
+    }
+    RGC_PT.ev = ev; RGC_PT.falta = false;
+  }catch(e){ console.warn('planes de trabajo', e); RGC_PT.ev = []; RGC_PT.falta = true; }
+  RGC_PT.cargado = true; RGC_PT.cargando = false;
+}
+function rgcPtToggle(on){
+  RGC_PT.on = !!on;
+  try{ localStorage.setItem('rgc_pt', on ? '1' : '0'); }catch(e){}
+  if(on && !RGC_PT.cargado) rgcPtCargar().then(() => { if(RGC_PT.falta) showToast('Los planes de trabajo todavía no están habilitados (falta el SQL de Certificación v13.33)', 'warn'); renderCalendario(); });
+  else renderCalendario();
+}
+function _rgcPtDia(di){
+  if(!RGC_PT.on || !RGC_PT.cargado) return [];
+  const f = window._filters || {};
+  return RGC_PT.ev.map((x, k) => [x, k]).filter(([x]) => x.d === di && _matchesFilter(x.p.obra, f.obras) && _matchesFilter(x.p.contratista, f.contratistas));
+}
+function _rgcPtTit(x){ return x.tipo === 'tarea' ? ((x.it.rubro_codigo ? x.it.rubro_codigo + ' ' : '') + (x.it.descripcion || '')) : ('Cierre del plan ' + x.p.numero + ' · ' + x.items.length + ' tarea' + (x.items.length > 1 ? 's' : '') + ' sin fecha'); }
+function _rgcPtChip(x, k, cls){
+  return `<button type="button" class="${cls || 'rgc-ad'} rgc-ptev" style="--ptc:${RGC_PT_COL[x.st]}" onclick="rgcPtPop(event,${k})" title="${_esc(x.p.numero + ' · ' + (x.p.contratista || '') + ' · ' + _rgcPtTit(x) + ' · ' + RGC_PT_TXT[x.st])}">📅 ${_esc(_rgcPtTit(x))}</button>`;
+}
+function rgcPtPop(ev, k){
+  ev.stopPropagation(); if(typeof _rgcCloseList === 'function') _rgcCloseList();
+  const x = RGC_PT.ev[k]; if(!x) return;
+  const p = x.p, col = RGC_PT_COL[x.st], q = v => Number(v || 0).toLocaleString('es-PY', { maximumFractionDigits:2 });
+  const rs = x.tipo === 'tarea' && x.it.restricciones ? x.it.restricciones : null;
+  const falta = rs ? [!rs.m ? 'material' : '', !rs.f ? 'frente' : '', !rs.p ? 'personal' : ''].filter(Boolean) : [];
+  const pop = document.getElementById('rgc-pop');
+  pop.innerHTML = `<div class="ph" style="background:${col};color:#fff"><button type="button" class="x" onclick="_rgcClosePop()" aria-label="Cerrar" style="color:inherit">×</button>
+    <div class="ob">📅 Plan de trabajo ${_esc(p.numero || '')}${Number(p.revision) > 0 ? ' rev. ' + p.revision : ''} · ${_esc(p.obra || '')}</div><h3>${_esc(_rgcPtTit(x))}</h3></div>
+    <div class="pb">
+      <div class="k">📆</div><div><b>${_rgcCap(_rgcD(x.d).toLocaleDateString('es-PY', { weekday:'long', day:'numeric', month:'long' }))}</b><div class="s">${x.tipo === 'tarea' ? 'Fecha propuesta' : 'Último día del plan'} · período ${_fmtDate(p.desde)} → ${_fmtDate(p.hasta)}</div></div>
+      <div class="k">👷</div><div>${_esc(p.contratista || '—')}<div class="s">${_esc(p.contrato_numero || '')}</div></div>
+      ${x.tipo === 'tarea'
+        ? `<div class="k">📏</div><div>Planificado <b>${q(x.q)} ${_esc(x.it.unidad || '')}</b> · certificado y aprobado <b>${q(x.a)}</b>${x.it.sector ? '<div class="s">' + _esc(x.it.sector) + '</div>' : ''}</div>
+           ${rs ? `<div class="k">🧱</div><div>${falta.length ? 'Falta liberar: <b>' + falta.join(', ') + '</b>' : 'Listo para ejecutar'}</div>` : ''}
+           ${x.it.causa ? `<div class="k">💬</div><div><span class="s">Causa de incumplimiento</span><br>${_esc(x.it.causa)}</div>` : ''}`
+        : `<div class="k">📋</div><div>${x.items.slice(0, 8).map(i => _esc((i.rubro_codigo ? i.rubro_codigo + ' ' : '') + (i.descripcion || '')) + (i._ok ? ' ✓' : '')).join('<br>')}${x.items.length > 8 ? '<br>…' : ''}</div>`}
+      <div class="k">🏷</div><div><span class="chip" style="background:${col};color:#fff">${RGC_PT_TXT[x.st]}</span> <span class="chip">${_esc(p.estado || '')}</span></div>
+      <div class="k">↗</div><div><a class="rgc-ptlink" href="axc_certificacion.html" target="_blank" rel="noopener">Abrir Certificación → Planes de trabajo</a></div>
+    </div>`;
+  pop.classList.add('on');
+  const r = ev.currentTarget.getBoundingClientRect(), W = pop.offsetWidth, Hh = pop.offsetHeight;
+  let lx = r.right + 8; if(lx + W > innerWidth - 10) lx = r.left - W - 8; if(lx < 10) lx = Math.max(10, (innerWidth - W) / 2);
+  let ly = r.top; if(ly + Hh > innerHeight - 10) ly = innerHeight - Hh - 10; if(ly < 10) ly = 10;
+  pop.style.left = lx + 'px'; pop.style.top = ly + 'px';
+}
+
 function renderCalendario(){
   const box=document.getElementById('cal-content'); if(!box) return;
+  { const cb=document.getElementById('rgc-pt'); if(cb) cb.checked=RGC_PT.on; if(RGC_PT.on && !RGC_PT.cargado){ rgcPtCargar().then(renderCalendario); } }   // ★ 01/12/2026 ★ planes de trabajo
   // Si cambia el rango de fechas del sidebar, el calendario salta a ese rango
   const _fd=(window._filters||{}).fechaDesde||'', _fh=(window._filters||{}).fechaHasta||'';
   if(RGC.lastRango!==undefined && RGC.lastRango!==_fd+'|'+_fh) RGC.cur=null;
@@ -4517,7 +4612,7 @@ function _rgcGrid(box, nd){
   const sinT=ins.map((x,k)=>[x,k]).filter(([x])=>!x.tu);
   h+=`<div class="rgc-allday" style="grid-template-columns:${cols}"><div class="lab">Sin turno</div>`+
      dias.map(d=>{const di=_rgcISO(d);const L=sinT.filter(([x])=>x.d===di);
-       return `<div class="cell">${L.map(([x,k])=>{const col=_rgcColor(x.a);return `<button type="button" class="rgc-ad" style="background:${col};color:${_rgcTxt(col)}" onclick="rgcPop(event,${k})">${x.extra?'➕ ':''}${_esc(x.a.descripcion)}${x.c==='cumple'?' ✓':x.c==='no_cumple'?' ✗':''}</button>`}).join('')}</div>`}).join('')+`</div></div>`;
+       return `<div class="cell">${L.map(([x,k])=>{const col=_rgcColor(x.a);return `<button type="button" class="rgc-ad" style="background:${col};color:${_rgcTxt(col)}" onclick="rgcPop(event,${k})">${x.extra?'➕ ':''}${_esc(x.a.descripcion)}${x.c==='cumple'?' ✓':x.c==='no_cumple'?' ✗':''}</button>`}).join('')}${_rgcPtDia(di).map(([x,k])=>_rgcPtChip(x,k)).join('')}</div>`}).join('')+`</div></div>`;
   let hrs=''; for(let k=RGC_H0+1;k<RGC_H1;k++) hrs+=`<div style="top:${(k-RGC_H0)*RGC_PX}px">${String(k).padStart(2,'0')}:00</div>`;
   h+=`<div class="rgc-body" style="grid-template-columns:${cols};height:${H}px"><div class="rgc-hours">${hrs}</div>`;
   for(const d of dias){
@@ -4567,7 +4662,8 @@ function _rgcMonth(box){
     const L=RGC.ins.map((x,k)=>[x,k]).filter(([x])=>x.d===di).sort((p,q)=>_rgcOrd(p[0].tu)-_rgcOrd(q[0].tu));
     h+=`<div class="c${d.getMonth()!==mes?' out':''}${di===tISO?' today':''}"><button type="button" class="dn" onclick="rgcOpenDay('${di}')">${d.getDate()}</button>`+
       L.slice(0,3).map(([x,k])=>`<button type="button" class="chip" onclick="rgcPop(event,${k})"><i style="background:${_rgcColor(x.a)}"></i><span>${x.tu?RGC_TURNO[x.tu].i+' ':''}${_esc(x.a.descripcion)}${x.c==='cumple'?' ✓':x.c==='no_cumple'?' ✗':''}</span></button>`).join('')+
-      (L.length>3?`<button type="button" class="more" onclick="rgcList(event,'${di}')">+${L.length-3} más</button>`:'')+`</div>`;
+      (L.length>3?`<button type="button" class="more" onclick="rgcList(event,'${di}')">+${L.length-3} más</button>`:'')+
+      (function(){ const P=_rgcPtDia(di); return P.slice(0,2).map(([x,k])=>_rgcPtChip(x,k,'chip')).join('')+(P.length>2?`<span class="more">+${P.length-2} del plan</span>`:''); })()+`</div>`;
   }
   box.innerHTML=h+`</div>`;
 }
@@ -4582,13 +4678,15 @@ function _rgcAgenda(box){
   for(let i=0;i<7;i++){
     const d=_rgcAdd(a,i), di=_rgcISO(d);
     const L=RGC.ins.map((x,k)=>[x,k]).filter(([x])=>x.d===di).sort((p,q)=>_rgcOrd(p[0].tu)-_rgcOrd(q[0].tu)||String(p[0].a.obra).localeCompare(q[0].a.obra));
-    if(!L.length) continue; alguno=true;
+    const LP=_rgcPtDia(di);   // ★ 01/12/2026 ★
+    if(!L.length && !LP.length) continue; alguno=true;
     h+=`<div class="ag-day${di===tISO?' today':''}"><div class="ag-date"><span class="n">${d.getDate()}</span><span class="d">${RGC_DOW[i]}${di===tISO?' · hoy':''}</span></div><div class="ag-list">`+
       L.map(([x,k])=>{const est=_estadoLabel(x.a);return `<button type="button" class="ag-it" onclick="rgcPop(event,${k})">
         <i style="background:${_rgcColor(x.a)}"></i>
         <span class="ag-tu">${x.tu?RGC_TURNO[x.tu].i+' '+RGC_TURNO[x.tu].t:(x.extra?'➕ Domingo':'Sin turno')}</span>
         <span class="ag-tx"><b>${x.a.imprevista?'📌 ':''}${_esc(x.a.descripcion)}</b><small>${_esc(x.a.obra)}${x.a.sector?' · '+_esc(x.a.sector):''}${x.a.residente?' · '+_esc(x.a.residente):''}${isCont&&x.a.contratista?' · '+_esc(x.a.contratista):''}</small></span>
-        <span class="ag-st">${_rgcMark(x)}${_estadoChipHtml(est)}</span></button>`}).join('')+`</div></div>`;
+        <span class="ag-st">${_rgcMark(x)}${_estadoChipHtml(est)}</span></button>`}).join('')+
+      LP.map(([x,k])=>`<button type="button" class="ag-it rgc-ptev" style="--ptc:${RGC_PT_COL[x.st]}" onclick="rgcPtPop(event,${k})"><i style="background:${RGC_PT_COL[x.st]}"></i><span class="ag-tu">📅 ${_esc(x.p.numero)}</span><span class="ag-tx"><b>${_esc(_rgcPtTit(x))}</b><small>${_esc(x.p.obra||'')} · ${_esc(x.p.contratista||'')}</small></span><span class="ag-st"><span class="chip" style="background:${RGC_PT_COL[x.st]};color:#fff">${RGC_PT_TXT[x.st]}</span></span></button>`).join('')+`</div></div>`;
   }
   if(!alguno) h+='<div class="kb-empty"><span class="empty-ico">🗓</span>No hay actividades planificadas esta semana con los filtros actuales.</div>';
   box.innerHTML=h+'</div>';
