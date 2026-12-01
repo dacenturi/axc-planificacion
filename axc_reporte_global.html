@@ -4481,7 +4481,7 @@ async function rgcPtCargar(){
     if(planes.length){
       const ids = planes.map(p => p.id), porPlan = {};
       planes.forEach(p => { porPlan[p.id] = p; });
-      const ri = await _SB.from('plan_trabajo_items').select('id,plan_id,rubro_codigo,descripcion,unidad,cantidad,sector,fecha_prop,restricciones,causa').in('plan_id', ids);
+      const ri = await _SB.from('plan_trabajo_items').select('*').in('plan_id', ids);   // v13.37 · incluye los días de cada tarea
       if(ri.error) throw ri.error;
       const apr = {};
       try{
@@ -4495,8 +4495,9 @@ async function rgcPtCargar(){
         const p = porPlan[it.plan_id]; if(!p) return;
         const q = Number(it.cantidad) || 0, a = apr[it.id] || 0, cum = q > 0 && a >= q - 1e-6;
         if(!it.fecha_prop){ (sinF[p.id] = sinF[p.id] || []).push(Object.assign({ _a:a, _ok:cum }, it)); return; }
-        const d = String(it.fecha_prop).slice(0,10);
-        ev.push({ tipo:'tarea', d, p, it, a, q, st: cum ? 'ok' : (it.causa ? 'no' : (d < hoy && p.estado !== 'Cerrado' ? 'venc' : 'pend')) });
+        const d = String(it.fecha_prop).slice(0,10), nd = Math.max(1, Number(it.dias || (it.restricciones && it.restricciones.dias)) || 1);
+        const fin = _rgcPtSuma(d, nd - 1), st = cum ? 'ok' : (it.causa ? 'no' : (fin < hoy && p.estado !== 'Cerrado' ? 'venc' : 'pend'));
+        for(let i = 0; i < Math.min(nd, 62); i++) ev.push({ tipo:'tarea', d:_rgcPtSuma(d, i), ini:d, fin, nd, di:i + 1, p, it, a, q, st });   // v13.37 · un evento por cada día de la tarea
       });
       Object.keys(sinF).forEach(pid => {
         const p = porPlan[pid], L = sinF[pid], d = String(p.hasta).slice(0,10), todas = L.every(x => x._ok);
@@ -4507,6 +4508,9 @@ async function rgcPtCargar(){
   }catch(e){ console.warn('planes de trabajo', e); RGC_PT.ev = []; RGC_PT.falta = true; }
   RGC_PT.cargado = true; RGC_PT.cargando = false;
 }
+function _rgcPtSuma(iso, n){ const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0,10); }
+const RGC_PT_EST = { lista:'Lista para ejecutar', material:'Falta material', frente:'Frente ocupado', personal:'Falta personal' };
+function _rgcPtEst(rs){ if(!rs) return ''; if(rs.estado != null) return rs.estado; if(rs.m && rs.f && rs.p) return 'lista'; if(!rs.m && !rs.f && !rs.p) return ''; return !rs.m ? 'material' : (!rs.f ? 'frente' : 'personal'); }
 function rgcPtToggle(on){
   RGC_PT.on = !!on;
   try{ localStorage.setItem('rgc_pt', on ? '1' : '0'); }catch(e){}
@@ -4518,7 +4522,7 @@ function _rgcPtDia(di){
   const f = window._filters || {};
   return RGC_PT.ev.map((x, k) => [x, k]).filter(([x]) => x.d === di && _matchesFilter(x.p.obra, f.obras) && _matchesFilter(x.p.contratista, f.contratistas));
 }
-function _rgcPtTit(x){ return x.tipo === 'tarea' ? ((x.it.rubro_codigo ? x.it.rubro_codigo + ' ' : '') + (x.it.descripcion || '')) : ('Cierre del plan ' + x.p.numero + ' · ' + x.items.length + ' tarea' + (x.items.length > 1 ? 's' : '') + ' sin fecha'); }
+function _rgcPtTit(x){ return x.tipo === 'tarea' ? ((x.it.rubro_codigo ? x.it.rubro_codigo + ' ' : '') + (x.it.descripcion || '') + (x.nd > 1 ? ' (' + x.di + '/' + x.nd + ')' : '')) : ('Cierre del plan ' + x.p.numero + ' · ' + x.items.length + ' tarea' + (x.items.length > 1 ? 's' : '') + ' sin fecha'); }
 function _rgcPtChip(x, k, cls){
   return `<button type="button" class="${cls || 'rgc-ad'} rgc-ptev" style="--ptc:${RGC_PT_COL[x.st]}" onclick="rgcPtPop(event,${k})" title="${_esc(x.p.numero + ' · ' + (x.p.contratista || '') + ' · ' + _rgcPtTit(x) + ' · ' + RGC_PT_TXT[x.st])}">📅 ${_esc(_rgcPtTit(x))}</button>`;
 }
@@ -4526,17 +4530,16 @@ function rgcPtPop(ev, k){
   ev.stopPropagation(); if(typeof _rgcCloseList === 'function') _rgcCloseList();
   const x = RGC_PT.ev[k]; if(!x) return;
   const p = x.p, col = RGC_PT_COL[x.st], q = v => Number(v || 0).toLocaleString('es-PY', { maximumFractionDigits:2 });
-  const rs = x.tipo === 'tarea' && x.it.restricciones ? x.it.restricciones : null;
-  const falta = rs ? [!rs.m ? 'material' : '', !rs.f ? 'frente' : '', !rs.p ? 'personal' : ''].filter(Boolean) : [];
+  const est = x.tipo === 'tarea' ? _rgcPtEst(x.it.restricciones) : '';
   const pop = document.getElementById('rgc-pop');
   pop.innerHTML = `<div class="ph" style="background:${col};color:#fff"><button type="button" class="x" onclick="_rgcClosePop()" aria-label="Cerrar" style="color:inherit">×</button>
     <div class="ob">📅 Plan de trabajo ${_esc(p.numero || '')}${Number(p.revision) > 0 ? ' rev. ' + p.revision : ''} · ${_esc(p.obra || '')}</div><h3>${_esc(_rgcPtTit(x))}</h3></div>
     <div class="pb">
-      <div class="k">📆</div><div><b>${_rgcCap(_rgcD(x.d).toLocaleDateString('es-PY', { weekday:'long', day:'numeric', month:'long' }))}</b><div class="s">${x.tipo === 'tarea' ? 'Fecha propuesta' : 'Último día del plan'} · período ${_fmtDate(p.desde)} → ${_fmtDate(p.hasta)}</div></div>
+      <div class="k">📆</div><div><b>${_rgcCap(_rgcD(x.d).toLocaleDateString('es-PY', { weekday:'long', day:'numeric', month:'long' }))}</b><div class="s">${x.tipo === 'tarea' ? (x.nd > 1 ? 'Día ' + x.di + ' de ' + x.nd + ' · ' + _fmtDate(x.ini) + ' → ' + _fmtDate(x.fin) : 'Fecha programada') : 'Último día del plan'} · período ${_fmtDate(p.desde)} → ${_fmtDate(p.hasta)}</div></div>
       <div class="k">👷</div><div>${_esc(p.contratista || '—')}<div class="s">${_esc(p.contrato_numero || '')}</div></div>
       ${x.tipo === 'tarea'
         ? `<div class="k">📏</div><div>Planificado <b>${q(x.q)} ${_esc(x.it.unidad || '')}</b> · certificado y aprobado <b>${q(x.a)}</b>${x.it.sector ? '<div class="s">' + _esc(x.it.sector) + '</div>' : ''}</div>
-           ${rs ? `<div class="k">🧱</div><div>${falta.length ? 'Falta liberar: <b>' + falta.join(', ') + '</b>' : 'Listo para ejecutar'}</div>` : ''}
+           ${est ? `<div class="k">🧱</div><div>Para empezar: <b>${_esc(RGC_PT_EST[est] || '')}</b></div>` : ''}
            ${x.it.causa ? `<div class="k">💬</div><div><span class="s">Causa de incumplimiento</span><br>${_esc(x.it.causa)}</div>` : ''}`
         : `<div class="k">📋</div><div>${x.items.slice(0, 8).map(i => _esc((i.rubro_codigo ? i.rubro_codigo + ' ' : '') + (i.descripcion || '')) + (i._ok ? ' ✓' : '')).join('<br>')}${x.items.length > 8 ? '<br>…' : ''}</div>`}
       <div class="k">🏷</div><div><span class="chip" style="background:${col};color:#fff">${RGC_PT_TXT[x.st]}</span> <span class="chip">${_esc(p.estado || '')}</span></div>
