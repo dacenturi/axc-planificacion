@@ -491,7 +491,7 @@ input[type=file]{display:none}
    señal), catálogos compartidos (tabla listas) y PDF con el formato
    del Informe Diario de Trabajo.
    ================================================================ */
-const VERSION = 'v2.3.0-plan-dias';
+const VERSION = 'v2.3.1-errores-claros';
 
 /* ---- CONFIG: copiar los dos valores de axc_residente.html ------ */
 const SB_URL   = 'https://zvucnezwhgfgupasgqnd.supabase.co';
@@ -1229,25 +1229,97 @@ async function colaCargar(){
   PEND = todos.map(p => Object.assign(p, { vista: URL.createObjectURL(p.blob) }));
   pintarFotos(); avisoCola();
 }
+/* v2.3.1 · errores de subida explicados al usuario.
+   Antes todo error se mostraba como "sin señal". Ahora se distingue:
+   red (sin internet), sesion (venció el login), permiso (RLS de Supabase
+   rechazó la subida) y otro. La foto nunca se pierde: queda en el equipo. */
+function clasificarError(e){
+  const msg = String((e && (e.message || e.error_description || e.error)) || e || '').trim();
+  const code = String((e && (e.code || e.statusCode || e.status)) || '');
+  const paso = (e && e.paso) || '';
+  let tipo = 'otro';
+  if (/jwt expired|invalid jwt|refresh token|session/i.test(msg)) tipo = 'sesion';
+  else if (code === '42501' || code === '401' || code === '403' ||
+    /row-level security|violates row|permission denied|not authori[sz]ed|unauthorized|forbidden/i.test(msg)) tipo = 'permiso';
+  else if (!navigator.onLine || /failed to fetch|networkerror|network request failed|load failed|timeout|timed out|aborted/i.test(msg)) tipo = 'red';
+  return { tipo, paso, msg, code, t: new Date().toISOString() };
+}
+const ERR_TXT = {
+  red:     { tit: 'esperando señal', corto: 'No hay conexión a internet.',
+             accion: 'Están guardadas en este equipo y se suben solas cuando vuelva la señal. No borres los datos del navegador.' },
+  sesion:  { tit: 'esperando que vuelvas a entrar', corto: 'Tu sesión venció.',
+             accion: 'Tocá Salir y volvé a entrar con tu usuario: las fotos se suben solas después.' },
+  permiso: { tit: 'rechazada(s) por permisos', corto: 'El sistema no te permitió subirlas (no es falta de señal).',
+             accion: 'Las fotos NO se perdieron: siguen en este equipo. 1) Fijate que el asiento de esa fecha no esté cerrado. 2) Tocá Salir y volvé a entrar. 3) Si sigue igual, tocá «Copiar detalle para soporte» y mandáselo al administrador del sistema. No borres los datos del navegador hasta que se suban.' },
+  otro:    { tit: 'con error al subir', corto: 'No se pudieron subir.',
+             accion: 'Siguen guardadas en este equipo. Tocá Reintentar; si el error se repite, tocá «Copiar detalle para soporte» y mandáselo al administrador.' }
+};
+const tipoPend = p => (p.err && p.err.tipo) || 'red';
+function dondePend(p){
+  const [pid, f] = String(p.path || '').split('/');
+  const pr = PROYECTOS.find(x => String(x.id) === pid);
+  return (pr ? pr.nombre : 'obra ' + pid) + ' · ' + (f ? f.split('-').reverse().join('/') : 'fecha desconocida');
+}
+function detalleSoporte(){
+  const paso = { archivo: 'subir el archivo al Storage (bucket ' + BUCKET + ')', registro: 'guardar el registro en libro_fotos' };
+  return ['Libro de Obra ' + VERSION + ' · error al subir fotos',
+    'Usuario: ' + nombreUsuario() + ' (' + ((USER && USER.email) || '') + ', rol ' + ((PERFIL && PERFIL.rol) || '—') + ')',
+    'Equipo: ' + navigator.userAgent, '']
+    .concat(PEND.filter(p => tipoPend(p) !== 'red').map(p =>
+      '· ' + dondePend(p) + ' | ' + p.path + ' | asiento_id ' + p.row.asiento_id +
+      ' | falló al ' + (paso[p.err.paso] || '—') + ' | ' + (p.err.code ? '[' + p.err.code + '] ' : '') + p.err.msg +
+      ' | ' + fmtFH(p.err.t))).join('\n');
+}
+async function copiarDetalle(){
+  const t = detalleSoporte();
+  try { await navigator.clipboard.writeText(t); toast('Detalle copiado. Pegalo por WhatsApp o correo al administrador del sistema.', 6000); }
+  catch (e) { prompt('Copiá este texto y mandáselo al administrador del sistema:', t); }
+}
+async function irAPendiente(p){
+  const [pid, f] = String(p.path || '').split('/');
+  if (!f) return;
+  if (DIRTY && ASIENTO) await guardar(true);
+  $('in-fecha').value = f;
+  if (PROY && String(PROY.id) !== pid && PROYECTOS.some(x => String(x.id) === pid)){ $('sel-proy').value = pid; await cambiarProyecto(); }
+  else await cargarAsiento();
+}
 function avisoCola(){
   const n = PEND.length, el = $('aviso-cola');
   el.hidden = !n;
-  if (n) el.innerHTML = '<b>' + n + ' foto(s) guardada(s) en este equipo sin subir.</b> Se suben solas cuando vuelve la señal. ' +
-    '<button class="mini" id="bt-cola">Reintentar ahora</button>';
+  if (!n) return;
+  const grupos = {};
+  PEND.forEach(p => { const t = tipoPend(p); (grupos[t] = grupos[t] || []).push(p); });
+  const graves = !!(grupos.permiso || grupos.otro || grupos.sesion);
+  el.className = 'aviso ' + (graves ? 'a-bad' : 'a-warn');
+  el.innerHTML = ['permiso', 'sesion', 'otro', 'red'].filter(t => grupos[t]).map(t => {
+    const l = grupos[t], lugares = [...new Set(l.map(dondePend))].join(', ');
+    return '<div style="margin-bottom:8px"><b>' + l.length + ' foto(s) sin subir, ' + ERR_TXT[t].tit + '.</b> ' + esc(ERR_TXT[t].corto) +
+      '<br><span style="font-size:12px">Obra y fecha: ' + esc(lugares) + '</span><br>' + esc(ERR_TXT[t].accion) + '</div>';
+  }).join('') +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="mini" id="bt-cola">Reintentar ahora</button>' +
+    (graves ? '<button class="mini" id="bt-cola-det">Copiar detalle para soporte</button>' : '') +
+    (PEND.some(p => !ASIENTO || p.row.asiento_id !== ASIENTO.id) ? '<button class="mini" id="bt-cola-ir">Ir al asiento de esa foto</button>' : '') + '</div>';
   const b = $('bt-cola'); if (b) b.onclick = () => colaProcesar(true);
+  const d = $('bt-cola-det'); if (d) d.onclick = copiarDetalle;
+  const ir = $('bt-cola-ir'); if (ir) ir.onclick = () => irAPendiente(PEND.find(p => !ASIENTO || p.row.asiento_id !== ASIENTO.id));
 }
 let COLA_ACTIVA = false;
 async function colaProcesar(manual){
   if (COLA_ACTIVA || !PEND.length || !sb || !USER) return;
   COLA_ACTIVA = true;
-  let ok = 0;
+  let ok = 0, ultErr = null;
   try {
     for (const p of PEND.slice()){
       try { await subirUna(p.blob, p.row, p.path); await idbOp('readwrite', s => s.delete(p.k));
         PEND = PEND.filter(x => x.k !== p.k); if (p.vista) URL.revokeObjectURL(p.vista); ok++;
-      } catch (e) { if (manual) toast('Todavía no se puede subir: ' + (e.message || e), 5000); break; }
+      } catch (e) {
+        const err = clasificarError(e); p.err = err; ultErr = err;
+        await idbOp('readwrite', s => s.put({ k: p.k, blob: p.blob, row: p.row, path: p.path, err }));
+        if (err.tipo === 'red' || err.tipo === 'sesion') break;   // las demás se intentan igual
+      }
     }
   } finally { COLA_ACTIVA = false; }
+  if (manual && ultErr) toast(ERR_TXT[ultErr.tipo].corto + ' ' + ERR_TXT[ultErr.tipo].accion, 12000);
   if (ok){ if (ASIENTO) await recargarFotos(); toast(ok + ' foto(s) de la cola subida(s)'); }
   pintarFotos(); pintarActs(); avisoCola();
 }
@@ -1256,11 +1328,15 @@ async function recargarFotos(){
   FOTOS = r.data || [];
 }
 async function subirUna(blob, row, path){
-  const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: true });
-  if (up.error) throw up.error;
+  // sin upsert: el nombre lleva la huella de la foto, así que no hace falta pisar,
+  // y upsert exige además permisos de UPDATE/SELECT en storage.objects.
+  // Si el archivo ya quedó subido en un intento anterior, se sigue con el registro.
+  const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+  if (up.error && !/already exists|duplicate|409/i.test((up.error.message || '') + ' ' + (up.error.statusCode || '')))
+    throw Object.assign(up.error, { paso: 'archivo' });
   const url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
   const { data, error } = await sb.from('libro_fotos').insert(Object.assign({}, row, { storage_path: path, url })).select().single();
-  if (error) throw error;
+  if (error) throw Object.assign(error, { paso: 'registro' });
   if (ASIENTO && data.asiento_id === ASIENTO.id) FOTOS.push(data);
   return data;
 }
@@ -1459,7 +1535,7 @@ async function guardarHoja(){
     if (S.modo === 'editar'){
       if (S.ref.pend){
         const p = PEND.find(x => x.k === S.ref.k); Object.assign(p.row, comun);
-        await idbOp('readwrite', s => s.put({ k: p.k, blob: p.blob, row: p.row, path: p.path }));
+        await idbOp('readwrite', s => s.put({ k: p.k, blob: p.blob, row: p.row, path: p.path, err: p.err }));
       } else {
         const { error } = await sb.from('libro_fotos').update(comun).eq('id', S.foto.id);
         if (error) throw error;
@@ -1473,7 +1549,7 @@ async function guardarHoja(){
     const autor = nombreUsuario();
     const items = S.items.slice();
     cerrarHojaSinLiberar();
-    let subidas = 0, encoladas = 0;
+    let subidas = 0, encoladas = 0, bloqueadas = 0, ultErr = null;
     for (let i = 0; i < items.length; i++){
       const it = items[i];
       $('up-prog').textContent = 'Guardando foto ' + (i + 1) + ' de ' + items.length + '…';
@@ -1488,16 +1564,18 @@ async function guardarHoja(){
       const path = PROY.id + '/' + ASIENTO.fecha + '/LO' + ASIENTO.numero + '_F' + pad2(n) + '_' + it.hash.slice(0, 10) + '.jpg';
       try { await subirUna(sello.blob, row, path); subidas++; }
       catch (e){
-        const k = path;
-        await idbOp('readwrite', s => s.put({ k, blob: sello.blob, row, path }));
-        PEND.push({ k, blob: sello.blob, row, path, vista: URL.createObjectURL(sello.blob) });
-        encoladas++;
+        const k = path, err = clasificarError(e);
+        await idbOp('readwrite', s => s.put({ k, blob: sello.blob, row, path, err }));
+        PEND.push({ k, blob: sello.blob, row, path, err, vista: URL.createObjectURL(sello.blob) });
+        if (err.tipo === 'red') encoladas++; else { bloqueadas++; ultErr = err; }
       }
       URL.revokeObjectURL(it.url);
     }
     $('up-prog').textContent = '';
     pintarFotos(); pintarActs(); avisoCola();
-    toast(subidas + ' foto(s) guardada(s)' + (encoladas ? ' · ' + encoladas + ' en cola sin señal' : ''));
+    if (bloqueadas) toast(subidas + ' foto(s) subida(s). ' + bloqueadas + ' NO se pudieron subir: ' + ERR_TXT[ultErr.tipo].corto +
+      ' Quedaron guardadas en este equipo; mirá el aviso arriba para saber qué hacer.', 12000);
+    else toast(subidas + ' foto(s) guardada(s)' + (encoladas ? ' · ' + encoladas + ' esperando señal (se suben solas)' : ''));
   } catch (e){
     toast('No se pudo guardar: ' + (e.message || e), 7000);
     if ($('sh-foto').classList.contains('on')) $('sh-ok').disabled = false;
