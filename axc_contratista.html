@@ -1765,6 +1765,38 @@ function actOverlapsRange(act, filtroIniDate, filtroFinDate){
   return ini <= filtroFinDate && fin >= filtroIniDate;
 }
 
+// ★ FIX 10/12/2026 ★ Extender período de actividades NO confirmadas.
+// Problema: cada actividad queda anclada a la Fecha Fin del encabezado del
+// momento en que se creó. Si el residente después amplía la Fecha Fin
+// (ej. 19/12 → 26/12), los días nuevos quedaban bloqueados ("Fuera del
+// rango de la actividad") y no se podían planificar.
+// Solución: las actividades SIN confirmar que se solapan con el período
+// visible se extienden hasta la nueva Fecha Fin. Las confirmadas e
+// imprevistas NO se tocan (su plan ya está comprometido), y un suplente
+// tampoco puede extender (no edita planificación).
+function _extenderActsAlPeriodo(){
+  if(typeof _esCobertura === 'function' && _esCobertura()) return 0;
+  const hIni = document.getElementById('inp-fecha')?.value || '';
+  const hFin = getFin();
+  if(!hIni || !hFin || !Array.isArray(acts)) return 0;
+  let n = 0;
+  acts.forEach(a => {
+    if(!a || a.confirmada || a.imprevista) return;
+    if(!a.fechaIni || !a.fechaFin) return;      // legacy: ya usa el rango del header
+    if(a.fechaFin >= hFin) return;               // ya cubre el período
+    if(a.fechaIni > hFin || a.fechaFin < hIni) return; // no se solapa con lo visible
+    a.fechaFin = hFin;
+    n++;
+  });
+  if(n){
+    save();  // marca cambios pendientes → el residente debe apretar GUARDAR CAMBIOS
+    if(typeof showToast === 'function'){
+      showToast(`📅 Se extendió el período de ${n} actividad${n!==1?'es':''} sin confirmar hasta el ${fmts(_parseISODate(hFin))}. Recordá GUARDAR CAMBIOS.`, 'info');
+    }
+  }
+  return n;
+}
+
 // Verifica si una fecha (Date) está marcada en a.domingos[] (array de ISO YYYY-MM-DD).
 function actHasDomingo(act, fecha){
   if(!Array.isArray(act.domingos) || !fecha) return false;
@@ -2774,6 +2806,9 @@ function renderTable(){
   try{ _refreshGenericFilter('contratista'); }catch(e){}
   try{ _refreshGenericFilter('obra'); }catch(e){}
   try{ _refreshGenericFilter('sector'); }catch(e){}
+
+  // Extender actividades sin confirmar si se amplió la Fecha Fin del header
+  try{ _extenderActsAlPeriodo(); }catch(e){ console.warn('[extenderActs]', e); }
 
   tbody.innerHTML='';
   if(!acts.length){
