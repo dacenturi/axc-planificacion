@@ -343,6 +343,14 @@ table.op-t tr.ec-tot td{background:#EAF0F8;color:#1F3864;font-weight:800;font-si
 .lt-seg button.on{border-color:#1F3864;background:#EAF0F8;color:#1F3864}
 .lt-segd{font-size:12px;color:#6b7690;margin-top:7px;line-height:1.45}
 .lq-tram ul{margin:4px 0 0 18px}
+.lt-cfb{font:inherit;font-size:12.5px;font-weight:700;border:1.5px solid #c9d2e3;background:#fff;color:#1F3864;border-radius:8px;padding:5px 10px;cursor:pointer;min-height:32px}
+.lt-cfb.req{background:#C9A227;border-color:#C9A227;color:#1a2236}
+.lt-cfb:hover{filter:brightness(.96)}.lt-cfb:focus-visible{outline:3px solid #E5C658;outline-offset:1px}
+.lt-cfd{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0 10px}.lt-cfd label{font-size:12px;font-weight:700;color:#3a4560;display:flex;flex-direction:column;gap:4px}
+.lt-cfd .lq-in{font-size:18px;font-weight:700;padding:10px 12px;width:100%}
+.lt-cfr{grid-column:1/-1;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;background:#F4F7FB;border-radius:10px;padding:10px 14px;font-size:13px}
+.lt-cfr b{text-align:right;font-variant-numeric:tabular-nums}.lt-cfr b.v{color:#1F5C3A;font-size:15px}
+.lt-cfrap{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.lt-cfrap button{font:inherit;font-size:12.5px;border:1px solid #d6dce8;background:#fff;border-radius:999px;padding:5px 12px;cursor:pointer}
 @media (max-width:900px){.lt-grid,.lt-tipo{grid-template-columns:1fr}}
 /* v13.61 · Liquidación al cliente */
 .lq-top{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
@@ -1401,7 +1409,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.62 · liquidación al cliente por presupuesto y de trabajos por administración (varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.63 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
   </div>
 </div>
 
@@ -16885,7 +16893,7 @@ async function lqPDF(S, op){
    · Misma numeración LIQ, mismos estados, historial y anulación que la liquidación por presupuesto.
    Requiere axc_v90_liquidacion_ta.sql. */
 const LT = { obra:'', hasta:'', cliente:'', modo:'coef', mat:'pro', ivaTxt:'10', obs:'', cargando:false, emitiendo:false, falta:false,
-  tas:[], items:{}, sel:{}, off:{}, abierto:{}, fuera:{ tramite:0, tramiteN:0, posterior:0, posteriorN:0, liq:0, liqN:0 }, previas:0, R:null };
+  tas:[], items:{}, sel:{}, off:{}, abierto:{}, vig:{}, fuera:{ tramite:0, tramiteN:0, posterior:0, posteriorN:0, liq:0, liqN:0 }, previas:0, R:null };
 const LT_CAT = { mo:'Mano de obra', mat:'Materiales', gv:'Gastos varios y logística' };
 const LT_FUENTE = { cert:'Certificado de obra', oc:'Orden de compra', cc:'Caja chica', rd:'Carga directa' };
 const LT_MAT_TXT = {
@@ -16893,6 +16901,7 @@ const LT_MAT_TXT = {
   res:'Cada trabajo muestra sus rubros de mano de obra y, aparte, una línea global de materiales y otra de gastos varios, con la referencia a los comprobantes.',
   det:'Cada material y cada gasto en su propio renglón (cemento, ladrillos, flete…). Útil si el cliente pide el detalle completo.' };
 function ltPct(c){ return (Math.round((1 / c - 1) * 1000) / 10).toLocaleString('es-PY') + ' %'; }
+function ltMg(c){ return (Math.round((1 - c) * 10000) / 100).toLocaleString('es-PY') + ' %'; }   // margen como en Presupuestos: 1 − coeficiente
 function ltN4(c){ return (Number(c)||0).toLocaleString('es-PY', { minimumFractionDigits:4, maximumFractionDigits:4 }); }
 function ltGrupoKey(o){ return o && o.tipo === 'ta' ? 'ta|' + norm(o.obra || '') : (o && o.presupuesto); }
 function ltFalta90(e){ return /fuente|trabajo_admin|ta_codigos|modalidad|presentacion|costo_directo|comprobante|tipo.*liquidacion|liquidacion.*tipo|column|null value in column "presupuesto"|certificado_id/i.test(String((e && e.message) || e || '')); }
@@ -16952,6 +16961,12 @@ async function ltCargar(mantener){
       .sort(function(a,b){ return String(a.codigo).localeCompare(String(b.codigo)); });
     const cods = tas.map(function(t){ return t.codigo; });
     const out = await taCostos(cods);
+    // v13.63 · Propuestas vigentes: si otro residente elaboró la propuesta del TA, solo esa persona (o un admin) cambia el coeficiente
+    LT.vig = {};
+    try{
+      const { data:vg } = await sb.from('ta_propuestas').select('ta_codigo,numero,estado,elaborado_por,elaborado_por_nombre,elaborado_por_email').in('ta_codigo', cods).eq('estado', 'Vigente');
+      (vg||[]).forEach(function(v){ LT.vig[v.ta_codigo] = v; });
+    }catch(e){}
 
     // Costos ya liquidados (en otra liquidación de TA o, para líneas de certificado, en una por presupuesto)
     const ya = {}; LT.falta = false;
@@ -17040,7 +17055,7 @@ function ltCalcular(){
     const admM = adm && !bloq ? Math.round(costo * (1 / c - 1)) : 0;
     const total = adm ? costo + admM : imp;
     const porCat = { mo:0, mat:0, gv:0 }; inc.forEach(function(x){ porCat[x.cat] = (porCat[x.cat]||0) + x.imp; });
-    return { cod:t.codigo, nom:String(t.nombre||'').trim() || taTxtCorto(t, 80), desc:'', coef:c, bloq:bloq, its:its, inc:inc,
+    return { cod:t.codigo, nom:String(t.nombre||'').trim() || taTxtCorto(t, 80), desc:'', coef:c, bloq:bloq, its:its, inc:inc, cfLock:ltCoefBloqueo(t),
       costo:costo, adm:admM, total:total, porCat:porCat, on: !!LT.sel[t.codigo] && !bloq && inc.length > 0 };
   });
   const on = trabajos.filter(function(t){ return t.on; });
@@ -17101,7 +17116,9 @@ function ltPintarDetalle(){
           '<div class="lt-tn"><b>'+escapeHtml(t.cod)+'</b> <span>'+escapeHtml(t.nom || taTxtCorto(taPorCodigo(t.cod), 70))+'</span></div>'+
           '<div class="lt-tm">'+(sinIt ? '<small>sin costos pendientes</small>' : gs(t.total)+'<small>'+t.inc.length+' de '+t.its.length+' ítems</small>')+'</div></div>'+
           (sinIt ? '' : '<div class="lt-tx">'+
-            '<span class="lq-chip'+(t.bloq ? ' warn' : ' ta')+'">'+(t.bloq ? 'Sin coeficiente: cargalo en el trabajo para poder liquidarlo' : 'Coeficiente '+ltN4(t.coef)+' · '+(adm ? 'administración ' : 'margen ')+ltPct(t.coef))+'</span>'+
+            '<span class="lq-chip'+(t.bloq ? ' warn' : ' ta')+'">'+(t.bloq ? 'Sin coeficiente' : 'Coeficiente '+ltN4(t.coef)+' · '+(adm ? 'administración '+ltPct(t.coef) : 'margen '+ltMg(t.coef)))+'</span>'+
+            (t.cfLock ? '<span class="lq-mut" title="'+escapeHtml(t.cfLock)+'">🔒 coeficiente de la propuesta vigente</span>'
+              : '<button type="button" class="lt-cfb'+(t.bloq ? ' req' : '')+'" data-ltcf="'+escapeHtml(t.cod)+'">'+(t.bloq ? '✎ Cargar coeficiente' : '✎ Cambiar')+'</button>')+
             '<span class="lq-mut">Costo '+gs(t.costo)+'</span>'+
             '<button type="button" class="lt-lk" data-ltab="'+escapeHtml(t.cod)+'" aria-expanded="'+ab+'">'+(ab ? 'Ocultar ítems' : 'Ver ítems')+'</button></div>')+
           (ab && !sinIt ? '<div class="lt-its">'+t.its.map(function(x){
@@ -17134,10 +17151,11 @@ function ltPintarDetalle(){
       '<div class="lq-cfg"><label>Cliente<input type="text" id="ltCli" class="lq-in w" value="'+escapeHtml(LT.cliente)+'" placeholder="Nombre del cliente"></label>'+
         '<label>IVA %<input type="text" inputmode="decimal" id="ltIva" class="lq-in" value="'+escapeHtml(LT.ivaTxt)+'"></label></div>'+
       '<label class="lq-dl">Observación para el cliente (opcional)<textarea id="ltObs" class="op-sel" rows="2" placeholder="Ej. trabajos adicionales ejecutados por administración según pedidos de obra">'+escapeHtml(LT.obs)+'</textarea></label>'+
-      (sinCoef.length ? '<div class="lq-alerta warn">'+sinCoef.length+' trabajo(s) con costos pendientes no tienen coeficiente ('+sinCoef.map(function(t){ return escapeHtml(t.cod); }).join(', ')+'): se cobrarían al costo interno. Cargá el coeficiente en el trabajo por administración para poder liquidarlos.</div>' : '')+
+      (sinCoef.length ? '<div class="lq-alerta warn">'+sinCoef.length+' trabajo(s) con costos pendientes todavía no tienen coeficiente ('+sinCoef.map(function(t){ return escapeHtml(t.cod); }).join(', ')+'). Tocá <b>«✎ Cargar coeficiente»</b> en cada uno para poder incluirlos.</div>' : '')+
     '</div>'+
     '</div>';
   det.querySelectorAll('[data-ltta]').forEach(function(cb){ cb.onchange = function(){ LT.sel[cb.getAttribute('data-ltta')] = cb.checked; ltPintarDetalle(); }; });
+  det.querySelectorAll('[data-ltcf]').forEach(function(b){ b.onclick = function(){ ltCoefEditar(b.getAttribute('data-ltcf')); }; });
   det.querySelectorAll('[data-ltab]').forEach(function(b){ b.onclick = function(){ const k = b.getAttribute('data-ltab'); LT.abierto[k] = !LT.abierto[k]; ltPintarDetalle(); }; });
   det.querySelectorAll('[data-ltit]').forEach(function(cb){ cb.onchange = function(){ const k = cb.getAttribute('data-ltit'); if(cb.checked) delete LT.off[k]; else LT.off[k] = true; ltPintarDetalle(); }; });
   det.querySelectorAll('[data-ltmodo]').forEach(function(b){ b.onclick = function(){ LT.modo = b.getAttribute('data-ltmodo'); ltPintarDetalle(); }; });
@@ -17146,6 +17164,69 @@ function ltPintarDetalle(){
   const cl = document.getElementById('ltCli'); cl.oninput = function(){ LT.cliente = cl.value; };
   const ob = document.getElementById('ltObs'); ob.oninput = function(){ LT.obs = ob.value; };
   lqBotones();
+}
+
+/* ── v13.63 · Coeficiente del TA cargado desde la liquidación ──
+   Se guarda en el mismo trabajo (trabajos_admin: margen_pct y coeficiente), así la liquidación interna, la propuesta
+   y la liquidación al cliente usan siempre el mismo valor. Igual que en el módulo de TA: si hay una propuesta vigente
+   elaborada por otro residente, solo esa persona (o un administrador) lo cambia. */
+function ltCoefBloqueo(t){
+  const v = LT.vig && LT.vig[t.codigo];
+  if(!v || !v.elaborado_por || state.isAdmin) return '';
+  const yo = (state.user && state.user.id) || '';
+  return v.elaborado_por !== yo ? 'La propuesta vigente '+(v.numero||'')+' la elaboró '+(v.elaborado_por_nombre || v.elaborado_por_email || 'otro residente')+': solo esa persona o un administrador cambia el coeficiente.' : '';
+}
+async function ltCoefEditar(cod){
+  const t = taPorCodigo(cod); if(!t){ showToast('No se encontró el trabajo '+cod,'error'); return; }
+  const lock = ltCoefBloqueo(t); if(lock){ showToast('Coeficiente bloqueado','error', lock); return; }
+  const its = (LT.items[cod]||[]).filter(function(x){ return !LT.off[x.id]; });
+  const costo = its.reduce(function(a,x){ return a + x.costo; }, 0);
+  const c0 = taCoef(t), tiene = c0 > 0 && c0 < 1;
+  const mg0 = tiene ? (Math.round((1 - c0) * 10000) / 100) : '';
+  const nOv = Object.keys(taOvLeer(t) || {}).length;
+  const r = await axcDialog({ tono:'ok', icono:'✎', titulo:(tiene ? 'Cambiar el coeficiente de ' : 'Cargar el coeficiente de ')+cod, subtitulo:String(t.nombre||'')+' · '+String(t.obra||''),
+    mensaje:'Cargá el <b>margen</b> o el <b>coeficiente</b>: el otro se calcula solo. Precio al cliente = costo ÷ coeficiente.',
+    html:'<div class="lt-cfd">'+
+      '<label>Margen %<input id="ltCfMg" class="lq-in" type="number" step="0.01" min="0" max="95" inputmode="decimal" value="'+mg0+'" placeholder="Ej. 20"></label>'+
+      '<label>Coeficiente<input id="ltCfC" class="lq-in" type="number" step="0.0001" min="0.05" max="0.9999" inputmode="decimal" value="'+(tiene ? c0.toFixed(4) : '')+'" placeholder="Ej. 0,8000"></label>'+
+      '<div class="lt-cfr" id="ltCfR"></div></div>'+
+      '<div class="lt-cfrap">'+[10,15,20,25,30].map(function(m){ return '<button type="button" data-mg="'+m+'">'+m+' %</button>'; }).join('')+'</div>'+
+      '<div class="op-hint">Se guarda en el trabajo '+escapeHtml(cod)+' y se usa también en su liquidación interna y en sus propuestas.'+
+        (nOv ? ' Las '+nOv+' línea(s) con coeficiente propio cargadas en el trabajo se mantienen.' : '')+'</div>'+
+      '<div class="ax-hint" id="ltCfErr" style="color:#B42B2B;min-height:1em"></div>',
+    ok:'💾 Guardar coeficiente', cancelar:'Cancelar',
+    alRender:function(box){
+      const mg = box.querySelector('#ltCfMg'), cf = box.querySelector('#ltCfC'), res = box.querySelector('#ltCfR');
+      const pinta = function(){
+        box.querySelector('#ltCfErr').innerHTML = '';
+        const c = Number(cf.value), ok = c >= 0.05 && c < 1;
+        res.innerHTML = ok ? '<span>Costo pendiente</span><b>'+gs(costo)+'</b><span>Precio al cliente</span><b class="v">'+gs(Math.round(costo / c))+'</b><span>Margen</span><b>'+gs(Math.round(costo / c) - costo)+'</b>'
+                           : '<span class="lq-mut">Cargá un margen entre 0,01 % y 95 %.</span>';
+      };
+      mg.addEventListener('input', function(){ const m = Number(mg.value); if(m > 0 && m <= 95) cf.value = (1 - m/100).toFixed(4); pinta(); });
+      cf.addEventListener('input', function(){ const c = Number(cf.value); if(c > 0 && c < 1) mg.value = (Math.round((1 - c) * 10000) / 100); pinta(); });
+      box.querySelectorAll('[data-mg]').forEach(function(b){ b.onclick = function(){ mg.value = b.getAttribute('data-mg'); mg.dispatchEvent(new Event('input')); }; });
+      pinta(); setTimeout(function(){ mg.focus(); }, 120);
+    },
+    validar:function(box){
+      const c = Number(box.querySelector('#ltCfC').value);
+      if(!(c >= 0.05 && c < 1)){ box.querySelector('#ltCfErr').innerHTML = '<b>Coeficiente:</b> tiene que estar entre 0,0500 y 0,9999 (margen entre 0,01 % y 95 %).'; box.querySelector('#ltCfMg').focus(); return false; }
+      return true;
+    } });
+  if(!r.ok) return;
+  const c = Math.round(Number(r.box.querySelector('#ltCfC').value) * 10000) / 10000;
+  const mgN = Math.round((1 - c) * 10000) / 100;
+  try{
+    const { error } = await sb.from('trabajos_admin').update({ margen_pct:mgN, coeficiente:c, actualizado_por:taQuien(), actualizado_en:new Date().toISOString() }).eq('id', t.id);
+    if(error) throw error;
+    t.margen_pct = mgN; t.coeficiente = c;
+    LT.sel[cod] = true;
+    showToast('Coeficiente de '+cod+' guardado','success', ltN4(c)+' · margen '+String(mgN).replace('.', ',')+' %');
+    ltPintarDetalle();
+  }catch(e){
+    const m = String((e && e.message) || e);
+    showToast('No se pudo guardar el coeficiente','error', /permission|row-level|rls|42501/i.test(m) ? 'La base no te deja modificar este trabajo. Pedile al administrador.' : m);
+  }
 }
 
 /* ── Snapshot: lo que se guarda y lo que dibuja el PDF ── */
