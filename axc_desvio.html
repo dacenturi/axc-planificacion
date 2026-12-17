@@ -137,6 +137,8 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const S = { rows:[], rubroDesc:{}, presuNombre:'', presuCod:'', view:'rubro', openRubros:{} };
 
+/* v1.2 · Lectura paginada y errores visibles */
+async function todas(mk){ const out=[]; for(let i=0;i<200;i++){ const { data, error } = await mk().range(i*1000, i*1000+999); if(error) throw error; (data||[]).forEach(function(r){ out.push(r); }); if(!data || data.length<1000) break; } return out; }
 function fmtGs(n){ n=Math.round(Number(n)||0); return '₲ '+n.toLocaleString('es-PY'); }
 function fmtNum(n){ const x=Number(n)||0; return (Math.round(x*100)/100).toLocaleString('es-PY',{maximumFractionDigits:2}); }
 function fmtPct(n){ if(n==null||!isFinite(n)) return '—'; return (n>=0?'+':'')+ (Math.round(n*10)/10).toLocaleString('es-PY',{maximumFractionDigits:1})+'%'; }
@@ -168,11 +170,23 @@ async function startApp(){
 
 async function loadPresupuestos(){
   const sel=document.getElementById('presuSel');
+  const area=document.getElementById('tableArea');
   try{
-    const { data } = await sb.from('presupuesto_cab').select('codigo,descripcion').order('codigo');
-    const opts = (data||[]).map(function(p){ return '<option value="'+esc(p.codigo)+'">'+esc(p.codigo)+(p.descripcion?(' · '+esc(p.descripcion)):'')+'</option>'; }).join('');
-    sel.innerHTML = '<option value="">Elegí un presupuesto…</option>'+opts;
-  }catch(e){ console.warn('presupuestos', e); }
+    const data = await todas(function(){ return sb.from('presupuesto_cab').select('codigo,obra,descripcion').order('codigo'); });
+    // Cuántas filas tiene cada presupuesto en el análisis: los que tienen compras van primero y se abre el de más datos.
+    let cuenta = {}, errV = null;
+    try{ const v = await todas(function(){ return sb.from('vw_desvio_precios').select('presupuesto,monto_comprado').order('presupuesto'); });
+      v.forEach(function(r){ if(Number(r.monto_comprado) > 0) cuenta[r.presupuesto] = (cuenta[r.presupuesto]||0) + 1; }); }
+    catch(e){ errV = e; console.warn('vw_desvio_precios', e); }
+    const con = data.filter(function(p){ return cuenta[p.codigo]; }).sort(function(a,b){ return cuenta[b.codigo]-cuenta[a.codigo]; }), sin = data.filter(function(p){ return !cuenta[p.codigo]; });
+    const op = function(p, c){ const n=[p.obra,p.descripcion].filter(Boolean).join(' · '); return '<option value="'+esc(p.codigo)+'">'+esc(p.codigo)+(n?(' · '+esc(n)):'')+(c?' — '+c+' insumo(s) comprados':'')+'</option>'; };
+    sel.innerHTML = '<option value="">Elegí un presupuesto…</option>'+
+      (con.length ? '<optgroup label="Con compras ('+con.length+')">'+con.map(function(p){ return op(p, cuenta[p.codigo]); }).join('')+'</optgroup>' : '')+
+      (sin.length ? '<optgroup label="Sin compras imputadas todavía ('+sin.length+')">'+sin.map(function(p){ return op(p, 0); }).join('')+'</optgroup>' : '');
+    if(errV){ area.innerHTML='<div class="empty">⚠ No se pudo leer el análisis de desvío (vista <b>vw_desvio_precios</b>): '+esc(errV.message||errV)+'</div>'; return; }
+    if(con.length){ sel.value = con[0].codigo; loadDesvio(con[0].codigo); }
+    else area.innerHTML='<div class="empty">Ningún presupuesto tiene todavía compras imputadas a sus insumos. Las OC tienen que estar cargadas con el presupuesto y el insumo para poder comparar.</div>';
+  }catch(e){ console.warn('presupuestos', e); area.innerHTML='<div class="empty">⚠ No se pudo leer la lista de presupuestos: '+esc(e.message||e)+'</div>'; }
 }
 
 async function loadDesvio(pp){
@@ -183,9 +197,9 @@ async function loadDesvio(pp){
   try{
     const sel=document.getElementById('presuSel');
     S.presuNombre = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : pp;
-    const [{ data:rows }, { data:rub }] = await Promise.all([
-      sb.from('vw_desvio_precios').select('*').eq('presupuesto', pp),
-      sb.from('presupuesto_rubros').select('rubro_codigo,descripcion').eq('presupuesto', pp)
+    const [rows, rub] = await Promise.all([
+      todas(function(){ return sb.from('vw_desvio_precios').select('*').eq('presupuesto', pp); }),
+      todas(function(){ return sb.from('presupuesto_rubros').select('rubro_codigo,descripcion').eq('presupuesto', pp).order('id'); })
     ]);
     S.rubroDesc = {}; (rub||[]).forEach(function(r){ if(r.rubro_codigo) S.rubroDesc[String(r.rubro_codigo)] = r.descripcion||''; });
     S.rows = (rows||[]).map(function(r){
