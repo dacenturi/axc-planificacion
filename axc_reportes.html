@@ -369,6 +369,23 @@ td.vac{text-align:center!important;padding:30px!important;color:var(--text-muted
 table.rs-t th{background:#FFD966;color:#1A2236}
 table.rs-t tr.grp2 td{background:#EAF4EE;color:#1F5C3A;font-size:12px}
 table.rs-t tfoot td{background:#F0F3F8;color:var(--navy)}
+.rs-vista{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-2px 0 10px;flex-wrap:wrap}
+.rs-vista .chk{height:30px;font-weight:600;color:var(--navy)}
+.rs-vista small{font-size:11.5px;color:var(--text-muted)}
+table.rs-ob td.r,table.rs-ob th.r{text-align:right;white-space:nowrap}
+table.rs-ob tr.ob-h td{background:#1F3864;color:#fff;font-size:12.5px;font-weight:700;letter-spacing:.02em}
+table.rs-ob tr.ob-h td .mut{color:#C9D5EA;font-weight:500}
+table.rs-ob tr.ob-s td{background:#FFF4D1;color:#1A2236;font-weight:700;border-bottom:2px solid #E5C658}
+table.rs-ob td.cero{color:#B8BFCC}
+table.rs-ob td.tp{font-weight:700;color:var(--navy)}
+table.rs-ob tr.ta-r{cursor:pointer}table.rs-ob tr.ta-r:hover td{background:#F5F8FC}
+table.rs-ob tr.ta-r.abierto td{background:#F3F8F5}
+table.rs-ob .tg{display:inline-block;width:14px;color:var(--text-muted);font-size:11px}
+table.rs-ob .ta-cod{display:inline-block;background:#1F5C3A;color:#fff;font-weight:700;font-size:11.5px;letter-spacing:.03em;border-radius:5px;padding:1px 7px;margin-right:4px}
+table.rs-ob tr.ln td{font-size:11.5px;color:var(--text-soft);background:#FCFCFE;padding-top:5px;padding-bottom:5px}
+table.rs-ob tr.ln td:first-child{padding-left:38px;border-left:3px solid #CFE3D6}
+table.rs-ob .ln-f{display:inline-block;min-width:74px;color:var(--text-muted)}
+.rs-vista .ops{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .det-vac{padding:26px;text-align:center;color:var(--text-muted);font-size:13px}
 @media (max-width:1200px){.doc .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.strip{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){.ctrl{position:static}.doc-hd{flex-wrap:wrap;gap:12px;padding:14px}.doc-bd{padding:14px}.doc .kpis{grid-template-columns:1fr}.rs-ta{grid-template-columns:1fr 1fr}}
@@ -1299,11 +1316,54 @@ function respaldoCelda(f, k){ abrirRespaldo({ tit:f.t.codigo + ' · ' + KPI_T[k]
 function respaldoGrupo(fs, k, tit){ const L = []; fs.forEach(function(f){ itemsDe(f, k).forEach(function(x){ L.push(x); }); }); abrirRespaldo({ tit:tit + ' · ' + KPI_T[k][0], sub:S.ta.R.P.lbl + ' · ' + filtrosTxt(S.ta.f), info:KPI_T[k][1], items:L }); }
 function respaldoTA(f){ abrirRespaldo({ tit:f.t.codigo + ' · ' + (f.t.nombre||''), sub:(f.t.obra||'') + (f.t.responsable ? ' · ' + f.t.responsable : '') + ' · ' + S.ta.R.P.lbl, info:'gastado', items:f.itsPer, items2:f.itsAcum, ta:f }); }
 
+/* Respaldo agrupado por obra: columnas por origen del costo y total parcial por trabajo y por obra */
+let RS_POR_OBRA = false, RS_DET = false;
+try{ RS_POR_OBRA = localStorage.getItem('axc_rs_por_obra') === '1'; RS_DET = localStorage.getItem('axc_rs_det') === '1'; }catch(e){}
+const RS_COLS = [['cert', 'Certificados'], ['oc', 'Órdenes de compra'], ['otros', 'Caja chica y otros gastos']];
+function rsColDe(x){ return x.fuente === 'cert' ? 'cert' : x.fuente === 'oc' ? 'oc' : 'otros'; }
+function rsPorObra(L, taMap){
+  const ob = {};
+  L.forEach(function(x){
+    const t = taMap[x.ta] || {}, n = String(t.obra || 'Sin obra').trim(), k = rsColDe(x);
+    const O = ob[n] = ob[n] || { n:n, tas:{}, cert:0, oc:0, otros:0, tot:0, nc:0 };
+    const T = O.tas[x.ta] = O.tas[x.ta] || { c:x.ta, nombre:t.nombre || '', estado:t.estado || '', resp:t.responsable || '', cert:0, oc:0, otros:0, tot:0, nc:0, its:[] };
+    T.its.push(x); T[k] += x.importe; T.tot += x.importe; T.nc++; O[k] += x.importe; O.tot += x.importe; O.nc++;
+  });
+  const obras = Object.keys(ob).map(function(n){ const O = ob[n]; O.tas = Object.keys(O.tas).map(function(c){ const T = O.tas[c]; T.its.sort(function(a,b){ return rsColDe(a).localeCompare(rsColDe(b)) || String(a.fecha).localeCompare(String(b.fecha)); }); return T; }).sort(function(a,b){ return String(a.c).localeCompare(String(b.c)); }); return O; })
+    .sort(function(a,b){ return b.tot - a.tot || a.n.localeCompare(b.n,'es'); });
+  const tot = { cert:0, oc:0, otros:0, tot:0 };
+  obras.forEach(function(O){ RS_COLS.forEach(function(c){ tot[c[0]] += O[c[0]]; }); tot.tot += O.tot; });
+  return { obras:obras, tot:tot };
+}
+function rsTablaObra(G, ab){
+  const cel = function(v, cls){ return Math.round(v) ? '<td class="r'+(cls ? ' '+cls : '')+'">'+gs(v)+'</td>' : '<td class="r cero">—</td>'; };
+  const verDet = function(c){ return RS_DET || ab[c]; };
+  let b = '<table class="td rs-t rs-ob"><thead><tr><th>Obra · trabajo por administración</th>'+RS_COLS.map(function(c){ return '<th class="r">'+c[1]+'</th>'; }).join('')+'<th class="r">Total parcial</th></tr></thead><tbody>';
+  G.obras.forEach(function(O){
+    b += '<tr class="ob-h"><td colspan="5">'+esc(O.n)+' <span class="mut">· '+O.tas.length+(O.tas.length === 1 ? ' trabajo' : ' trabajos')+' · '+(G.tot.tot ? pctTxt(O.tot, G.tot.tot) : '—')+' del total</span></td></tr>';
+    O.tas.forEach(function(T){
+      const v = verDet(T.c);
+      b += '<tr class="ta-r'+(v ? ' abierto' : '')+'" data-tog="'+esc(T.c)+'" title="'+(v ? 'Ocultar' : 'Ver')+' las líneas de este trabajo"><td><span class="tg">'+(v ? '▾' : '▸')+'</span><span class="ta-cod">'+esc(T.c)+'</span> '+esc(T.nombre)+
+        '<div class="mut" style="padding-left:20px">'+esc([T.estado, T.resp, T.nc + (T.nc === 1 ? ' línea' : ' líneas')].filter(Boolean).join(' · '))+'</div></td>'+
+        RS_COLS.map(function(c){ return cel(T[c[0]]); }).join('')+cel(T.tot, 'tp')+'</tr>';
+      if(v) T.its.forEach(function(x){
+        const k = rsColDe(x);
+        b += '<tr class="ln"><td><span class="ln-f">'+fFecha(x.fecha)+'</span><b>'+esc(x.doc)+'</b> <span class="mut">'+esc(ORG_N[x.fuente])+(x.quien ? ' · '+esc(x.quien) : '')+'</span><div>'+(x.cod ? '<span class="mut">'+esc(x.cod)+'</span> ' : '')+esc(x.desc)+(x.cant ? ' <span class="mut">· '+qty(x.cant)+' '+esc(x.unidad||'')+'</span>' : '')+'</div></td>'+
+          RS_COLS.map(function(c){ return c[0] === k ? '<td class="r">'+gs(x.importe)+'</td>' : '<td></td>'; }).join('')+'<td></td></tr>';
+      });
+    });
+    b += '<tr class="ob-s"><td>Subtotal '+esc(O.n)+'</td>'+RS_COLS.map(function(c){ return '<td class="r">'+(Math.round(O[c[0]]) ? gs(O[c[0]]) : '—')+'</td>'; }).join('')+'<td class="r">'+gs(O.tot)+'</td></tr>';
+  });
+  b += '</tbody><tfoot><tr><td><b>TOTAL GENERAL · '+G.obras.length+(G.obras.length === 1 ? ' obra' : ' obras')+'</b></td>'+RS_COLS.map(function(c){ return '<td class="r"><b>'+gs(G.tot[c[0]])+'</b></td>'; }).join('')+'<td class="r"><b>'+gs(G.tot.tot)+'</b></td></tr></tfoot></table>';
+  return b;
+}
+
 function abrirRespaldo(o){
   let ov = document.getElementById('rsOv'); if(ov) ov.remove();
   ov = document.createElement('div'); ov.id = 'rsOv'; ov.className = 'rs-ov';
   const taMap = {}; S.ta.lista.forEach(function(t){ taMap[t.codigo] = t; });
   let modo = 'a';
+  const abiertos = {};
   const pintar = function(){
     const L = (modo === 'b' && o.items2 ? o.items2 : o.items).slice().sort(function(a,b){ return String(a.ta).localeCompare(String(b.ta)) || String(a.fecha).localeCompare(String(b.fecha)); });
     const tot = L.reduce(function(a,x){ return a + x.importe; }, 0);
@@ -1317,7 +1377,11 @@ function abrirRespaldo(o){
     b += '<div class="rs-sum"><div class="t"><span>Total '+inf(o.info)+'</span><b>'+gs(tot)+'</b><small>'+L.length+' costo(s) · '+tas.length+' trabajo(s)</small></div>'+
       '<div class="d">'+CATS.filter(function(c){ return porC[c.k]; }).map(function(c){ return '<span><i class="sw '+c.k+'"></i>'+c.n+' <b>'+gs(porC[c.k])+'</b></span>'; }).join('')+'</div>'+
       '<div class="d">'+Object.keys(porO).map(function(k){ return '<span>'+esc(ORG_N[k])+' <b>'+gs(porO[k])+'</b></span>'; }).join('')+'</div></div>';
+    if(L.length) b += '<div class="rs-vista"><div class="ops"><label class="chk"><input type="checkbox" id="rsPorObra"'+(RS_POR_OBRA ? ' checked' : '')+'> Ver subtotales por obra</label>'+
+      (RS_POR_OBRA ? '<label class="chk"><input type="checkbox" id="rsDet"'+(RS_DET ? ' checked' : '')+'> Mostrar las líneas de detalle</label>' : '')+'</div><small>'+
+      (!RS_POR_OBRA ? 'Marcá la casilla para ver el resumen agrupado por obra' : RS_DET ? 'Se ven todas las líneas; el PDF sale con detalle' : 'Vista resumida · tocá un trabajo para ver sus líneas; el PDF incluye las líneas de los trabajos abiertos')+'</small></div>';
     if(!L.length) b += '<div class="det-vac">No hay costos que formen este importe con los filtros elegidos.</div>';
+    else if(RS_POR_OBRA) b += rsTablaObra(rsPorObra(L, taMap), abiertos);
     else {
       b += '<table class="td rs-t"><thead><tr><th>Fecha</th><th>Documento</th><th>Descripción</th><th class="r">Cant.</th><th class="r">Importe</th><th>Estado</th></tr></thead><tbody>';
       tas.forEach(function(c){
@@ -1332,12 +1396,20 @@ function abrirRespaldo(o){
     }
     ov.querySelector('.rs-bd').innerHTML = b;
     ov.querySelectorAll('[data-m]').forEach(function(x){ x.onclick = function(){ modo = x.getAttribute('data-m'); pintar(); }; });
+    const cb = ov.querySelector('#rsPorObra');
+    if(cb) cb.onchange = function(){ RS_POR_OBRA = cb.checked; try{ localStorage.setItem('axc_rs_por_obra', RS_POR_OBRA ? '1' : '0'); }catch(e){} pintar(); };
+    const cd = ov.querySelector('#rsDet');
+    if(cd) cd.onchange = function(){ RS_DET = cd.checked; Object.keys(abiertos).forEach(function(k){ delete abiertos[k]; }); try{ localStorage.setItem('axc_rs_det', RS_DET ? '1' : '0'); }catch(e){} pintar(); };
+    ov.querySelectorAll('[data-tog]').forEach(function(tr){ tr.onclick = function(){ const c = tr.getAttribute('data-tog'); if(RS_DET) return; abiertos[c] = !abiertos[c]; pintar(); }; });
+    const hayDet = RS_DET || Object.keys(abiertos).some(function(k){ return abiertos[k]; });
     ov._L = L;
+    const bp = ov.querySelector('#rsPdf'); if(bp){ bp.disabled = !L.length; bp.textContent = '📄 PDF por obra' + (hayDet ? ' con detalle' : ''); }
   };
   ov.innerHTML = '<div class="rs" role="dialog" aria-modal="true" aria-label="Respaldo del dato"><div class="rs-hd"><div><small>RESPALDO DEL DATO</small><b>'+esc(o.tit)+'</b><span>'+esc(o.sub||'')+'</span></div><button type="button" class="pv-x" aria-label="Cerrar">✕</button></div><div class="rs-bd"></div>'+
-    '<div class="rs-ft"><button type="button" class="btn btn-xls" id="rsXls">⬇ Excel de este detalle</button><button type="button" class="btn" id="rsOk">Cerrar</button></div></div>';
+    '<div class="rs-ft"><button type="button" class="btn btn-pdf" id="rsPdf" title="Resumen por obra en PDF">📄 PDF por obra</button><button type="button" class="btn btn-xls" id="rsXls">⬇ Excel de este detalle</button><button type="button" class="btn" id="rsOk">Cerrar</button></div></div>';
   document.body.appendChild(ov);
   requestAnimationFrame(function(){ ov.classList.add('in'); });
+  ov.querySelector('#rsPdf').onclick = function(){ rsPdfObra(o, ov._L || [], taMap, RS_DET ? null : abiertos); };
   const cerrar = function(){ ov.classList.remove('in'); setTimeout(function(){ ov.remove(); }, 180); document.removeEventListener('keydown', ek); };
   const ek = function(e){ if(e.key === 'Escape') cerrar(); };
   document.addEventListener('keydown', ek);
@@ -1349,7 +1421,15 @@ function abrirRespaldo(o){
     const A = [[o.tit], [o.sub || ''], [], ['TA', 'Trabajo', 'Obra', 'Fecha', 'Documento', 'Origen', 'Proveedor / contratista', 'Categoría', 'Código', 'Descripción', 'Sector', 'Cantidad', 'Unidad', 'Importe', 'Estado', 'Liquidado']];
     (ov._L||[]).forEach(function(x){ const t = taMap2[x.ta] || {}; A.push([x.ta, t.nombre||'', t.obra||'', fFecha(x.fecha), x.doc, ORG_N[x.fuente], x.quien, CAT_N[x.cat], x.cod, x.desc, x.sector, x.cant, x.unidad, x.importe, x.estTxt, x.liq ? 'Sí' : 'No']); });
     const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(A); ws['!cols'] = [{wch:10},{wch:36},{wch:20},{wch:11},{wch:18},{wch:16},{wch:24},{wch:14},{wch:9},{wch:44},{wch:14},{wch:10},{wch:8},{wch:14},{wch:16},{wch:10}];
-    XLSX.utils.book_append_sheet(wb, ws, 'Respaldo'); XLSX.writeFile(wb, 'Respaldo_' + limpio(o.tit).slice(0, 50) + '.xlsx');
+    XLSX.utils.book_append_sheet(wb, ws, 'Respaldo');
+    const G = rsPorObra(ov._L || [], taMap2), B = [[o.tit + ' · subtotales por obra'], [o.sub || ''], [], ['Obra', 'TA', 'Trabajo', 'Estado', 'Responsable'].concat(RS_COLS.map(function(c){ return c[1]; })).concat(['Total parcial'])];
+    G.obras.forEach(function(O){
+      O.tas.forEach(function(T){ B.push([O.n, T.c, T.nombre, T.estado, T.resp, T.cert, T.oc, T.otros, T.tot]); });
+      B.push(['Subtotal ' + O.n, '', '', '', '', O.cert, O.oc, O.otros, O.tot]); B.push([]);
+    });
+    B.push(['TOTAL GENERAL', '', '', '', '', G.tot.cert, G.tot.oc, G.tot.otros, G.tot.tot]);
+    const ws3 = XLSX.utils.aoa_to_sheet(B); ws3['!cols'] = [{wch:26},{wch:10},{wch:44},{wch:10},{wch:18},{wch:16},{wch:18},{wch:22},{wch:16}];
+    XLSX.utils.book_append_sheet(wb, ws3, 'Por obra'); XLSX.writeFile(wb, 'Respaldo_' + limpio(o.tit).slice(0, 50) + '.xlsx');
   };
   pintar();
 }
@@ -1693,6 +1773,131 @@ function taPDF(op, soloDoc){
   if(soloDoc) return doc;
   doc.save(['Informe-TA', limpio(titObra).slice(0, 30), P.kind === 'sem' ? 'S' + P.nro : P.kind === 'mes' || P.kind === 'anio' ? limpio(P.lbl) : P.kind === 'todo' ? 'historial' : 'del-' + P.ini.split('-').reverse().join('-') + '-al-' + P.fin.split('-').reverse().join('-')].join('_') + '.pdf');
   return doc;
+}
+
+/* PDF del respaldo agrupado por obra (A4 vertical, mismo formato que los demás PDF del sistema) */
+function rsPdfObra(o, L, taMap, ab){
+  const conDet = function(c){ return !ab || !!ab[c]; };
+  if(!window.jspdf || !window.jspdf.jsPDF){ toast('La librería de PDF todavía se está cargando', true); return; }
+  if(!L.length){ toast('No hay costos para el PDF', true); return; }
+  if(!window.jspdf.jsPDF.API.autoTable){ toast('La librería de tablas del PDF todavía se está cargando', true); return; }
+  const G = rsPorObra(L, taMap);
+  const algunDet = G.obras.some(function(O){ return O.tas.some(function(T){ return conDet(T.c); }); });
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'mm', format:'a4', orientation:'portrait' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 12;
+  const NAV = [31,56,100], AMA = [255,217,102], TX = [26,34,54], VER = [31,92,58], MUT = [112,120,138], ORO = [229,198,88];
+  const s = function(x){ return String(x==null?'':x).replace(/[—–]/g,'-').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/₲/g,'Gs.').replace(/[^\x20-\xFF]/g,'').replace(/\s+/g,' ').trim(); };
+  const z = function(v){ return Math.round(v) ? g0(v) : '-'; };
+  const pct = function(a){ return G.tot.tot ? (a / G.tot.tot * 100).toLocaleString('es-PY', { maximumFractionDigits:1 }) + ' %' : '-'; };
+  const cab = function(){
+    doc.setFillColor.apply(doc, NAV); doc.rect(0, 0, W, 26, 'F');
+    doc.setFillColor.apply(doc, ORO); doc.rect(0, 26, W, .9, 'F');
+    let tx = M;
+    try{ doc.setFillColor(255,255,255); doc.roundedRect(M, 5, 38, 16, 2, 2, 'F'); doc.addImage(AXC_LOGO_PDF_DATA_URL || AXC_LOGO_DATA_URL, 'PNG', M+2.3, 7.2, 33.4, 11); tx = M + 44; }catch(e){}
+    doc.setTextColor(229,198,88).setFont('helvetica','bold').setFontSize(7); doc.text(algunDet ? (ab ? 'RESUMEN POR OBRA · CON DETALLE PARCIAL' : 'RESUMEN POR OBRA · CON DETALLE') : 'RESUMEN POR OBRA', tx, 9.5);
+    let fs = 12.5; doc.setTextColor(255,255,255).setFont('helvetica','bold').setFontSize(fs);
+    const tt = s(o.tit).toUpperCase(); while(doc.getTextWidth(tt) > W - tx - 46 && fs > 8.5){ fs -= .5; doc.setFontSize(fs); }
+    doc.text(tt, tx, 15.5);
+    doc.setFont('helvetica','normal').setFontSize(8).setTextColor(205,215,232); doc.text(doc.splitTextToSize(s(o.sub || ''), W - tx - 46)[0] || '', tx, 20.8);
+    doc.setFont('helvetica','normal').setFontSize(7).setTextColor(170,188,215); doc.text('EMITIDO EL', W - M, 10, { align:'right' });
+    doc.setFont('helvetica','bold').setFontSize(10.5).setTextColor(255,255,255); doc.text(fFecha(hoyISO()), W - M, 15.5, { align:'right' });
+  };
+  cab();
+  let y = 34;
+  // Datos del informe
+  const info = [['ALCANCE', o.sub || '-'], ['OBRAS', String(G.obras.length)], ['TRABAJOS', String(G.obras.reduce(function(a,O){ return a + O.tas.length; }, 0))], ['COSTOS', String(L.length)],
+    ['ELABORADO POR', (S.perfil && (S.perfil.residente || S.perfil.nombre)) || (S.user && S.user.email) || '-']];
+  const cw = [2.6, .7, .8, .7, 1.8], cs = cw.reduce(function(a,b){ return a+b; }, 0);
+  let xi = M;
+  info.forEach(function(it, i){
+    const w = (W - M*2) * cw[i] / cs;
+    doc.setFont('helvetica','bold').setFontSize(6.2).setTextColor(139,147,167); doc.text(s(it[0]), xi, y);
+    doc.setFont('helvetica','normal').setFontSize(8.6).setTextColor.apply(doc, TX); doc.text(doc.splitTextToSize(s(it[1]), w - 3)[0] || '-', xi, y + 4.4);
+    xi += w;
+  });
+  y += 10;
+  // Tarjetas: total y por origen
+  const K = [['TOTAL', G.tot.tot, true]].concat(RS_COLS.map(function(c){ return [c[1].toUpperCase(), G.tot[c[0]], false]; }));
+  const gap = 3, kw = (W - M*2 - gap*(K.length-1)) / K.length, kh = 17;
+  K.forEach(function(k, i){
+    const x = M + i*(kw + gap);
+    if(k[2]){ doc.setFillColor.apply(doc, NAV); doc.roundedRect(x, y, kw, kh, 2, 2, 'F'); }
+    else { doc.setFillColor(247,249,252); doc.setDrawColor(222,227,236).setLineWidth(.25); doc.roundedRect(x, y, kw, kh, 2, 2, 'FD'); }
+    doc.setFont('helvetica','bold').setFontSize(6.2); doc.setTextColor.apply(doc, k[2] ? [229,198,88] : [139,147,167]); doc.text(s(k[0]), x + 4, y + 5.2);
+    doc.setFont('helvetica','bold').setFontSize(11.5); doc.setTextColor.apply(doc, k[2] ? [255,255,255] : NAV); doc.text('Gs. ' + g0(k[1]), x + 4, y + 11.4);
+    doc.setFont('helvetica','normal').setFontSize(6.6); doc.setTextColor.apply(doc, k[2] ? [200,212,232] : MUT); doc.text(k[2] ? L.length + ' costo(s)' : pct(k[1]) + ' del total', x + 4, y + 15);
+  });
+  y += kh + 8;
+  doc.setFont('helvetica','bold').setFontSize(7.8).setTextColor.apply(doc, NAV); doc.text('DETALLE POR OBRA Y TRABAJO POR ADMINISTRACIÓN', M, y); y += 2;
+  // Tabla agrupada
+  const VERB = [234,244,238], LNF = [251,252,254], LNT = [92,100,118];
+  const body = [];
+  G.obras.forEach(function(O){
+    body.push([{ content:s(O.n).toUpperCase() + '   ·   ' + O.tas.length + (O.tas.length === 1 ? ' trabajo' : ' trabajos') + '   ·   ' + pct(O.tot) + ' del total', colSpan:6,
+      styles:{ fillColor:[234,239,247], textColor:NAV, fontStyle:'bold', fontSize:7.8, halign:'left', cellPadding:{ top:2.2, bottom:2.2, left:2, right:2 } } }]);
+    O.tas.forEach(function(T){
+      const det = conDet(T.c);
+      body.push([{ content:s(T.c), _ta:true, styles:{ fontStyle:'bold', textColor:[255,255,255], halign:'center', fontSize:7.6 } },
+        { content:s(T.nombre) + (T.estado && T.estado !== 'Abierto' ? '  (' + s(T.estado) + ')' : ''), styles:{ textColor:TX, fontStyle: det ? 'bold' : 'normal' } },
+        z(T.cert), z(T.oc), z(T.otros), { content:z(T.tot), styles:{ fontStyle:'bold', textColor:NAV } }]);
+      if(det) T.its.forEach(function(x){
+        const k = rsColDe(x), ls = { fillColor:LNF, textColor:LNT, fontSize:6.5, cellPadding:{ top:1, bottom:1, left:1.5, right:1.7 } };
+        const lbl = fFecha(x.fecha) + '   ' + s(x.doc) + '  ·  ' + s(ORG_N[x.fuente]) + (x.quien ? ' · ' + s(x.quien) : '') + '\n' + (x.cod ? s(x.cod) + '  ' : '') + s(x.desc) + (x.cant ? '  ·  ' + qty(x.cant) + ' ' + s(x.unidad || '') : '');
+        body.push([{ content:'', styles:Object.assign({}, ls, { fillColor:VERB }) }, { content:lbl, styles:Object.assign({}, ls, { cellPadding:{ top:1, bottom:1, left:4, right:1.5 } }) }]
+          .concat(RS_COLS.map(function(c){ return { content:c[0] === k ? g0(x.importe) : '', styles:ls }; })).concat([{ content:'', styles:ls }]));
+      });
+    });
+    body.push([{ content:'Subtotal ' + s(O.n), colSpan:2, styles:{ halign:'right' } }, z(O.cert), z(O.oc), z(O.otros), { content:'Gs. ' + g0(O.tot), styles:{ fillColor:AMA } }].map(function(c){
+      const cc = typeof c === 'object' ? c : { content:c }; cc.styles = Object.assign({ fillColor:[255,247,221], fontStyle:'bold', textColor:TX, lineWidth:{ bottom:.5 }, lineColor:[229,198,88] }, cc.styles || {}); return cc; }));
+  });
+  doc.autoTable({ startY:y, theme:'grid', margin:{ left:M, right:M, bottom:18, top:34 }, showHead:'everyPage', showFoot:'lastPage',
+    head:[['TA', 'Trabajo por administración', 'Certificados Gs.', 'Órdenes de compra Gs.', 'Caja chica y otros Gs.', 'Total parcial Gs.']],
+    body:body,
+    foot:[[{ content:'TOTAL GENERAL  ·  ' + G.obras.length + (G.obras.length === 1 ? ' obra' : ' obras'), colSpan:2, styles:{ halign:'left' } }, g0(G.tot.cert), g0(G.tot.oc), g0(G.tot.otros), { content:'Gs. ' + g0(G.tot.tot), styles:{ fillColor:AMA, textColor:TX } }]],
+    styles:{ font:'helvetica', fontSize:7.4, cellPadding:1.7, textColor:TX, lineColor:[214,219,228], lineWidth:.15, valign:'middle' },
+    headStyles:{ fillColor:NAV, textColor:[255,255,255], fontSize:7, fontStyle:'bold', halign:'center', valign:'middle' },
+    footStyles:{ fillColor:NAV, textColor:[255,255,255], fontSize:8, fontStyle:'bold', halign:'right' },
+    columnStyles:{ 0:{ cellWidth:19 }, 1:{ cellWidth:'auto' }, 2:{ halign:'right', cellWidth:25 }, 3:{ halign:'right', cellWidth:27 }, 4:{ halign:'right', cellWidth:27 }, 5:{ halign:'right', cellWidth:28 } },
+    willDrawCell:function(d){ if(d.section === 'body' && d.cell.raw && d.cell.raw._ta){ d.cell._cod = d.cell.raw.content; d.cell.text = []; } },
+    didDrawCell:function(d){
+      // Código de TA como etiqueta verde redondeada
+      const c = d.cell; if(d.section !== 'body' || !c._cod) return;
+      doc.setFont('helvetica','bold').setFontSize(7.4);
+      const bw = Math.min(c.width - 2, doc.getTextWidth(c._cod) + 4.4), bh = 4.8, bx = c.x + (c.width - bw) / 2, by = c.y + (c.height - bh) / 2;
+      doc.setFillColor.apply(doc, VER); doc.roundedRect(bx, by, bw, bh, 1.2, 1.2, 'F');
+      doc.setTextColor(255,255,255); doc.text(c._cod, bx + bw / 2, by + bh / 2 + 1.05, { align:'center' });
+    },
+    didDrawPage:function(d){ if(d.pageNumber > 1) cab(); } });
+  y = doc.lastAutoTable.finalY + 7;
+  // Resumen compacto por obra (participación)
+  if(G.obras.length > 1){
+    if(y + 14 + G.obras.length * 6 > H - 20){ doc.addPage(); cab(); y = 34; }
+    doc.setFont('helvetica','bold').setFontSize(7.8).setTextColor.apply(doc, NAV); doc.text('PARTICIPACIÓN POR OBRA', M, y); y += 3;
+    const bw = W - M*2 - 42 - 44, mx = G.obras[0].tot || 1;
+    G.obras.forEach(function(O){
+      doc.setFont('helvetica','normal').setFontSize(7.2).setTextColor.apply(doc, TX); doc.text(doc.splitTextToSize(s(O.n), 40)[0], M, y + 3.2);
+      doc.setFillColor(238,241,246); doc.rect(M + 42, y + .6, bw, 3.4, 'F');
+      doc.setFillColor.apply(doc, NAV); doc.rect(M + 42, y + .6, Math.max(.6, bw * O.tot / mx), 3.4, 'F');
+      doc.setFont('helvetica','bold').text('Gs. ' + g0(O.tot), W - M - 12, y + 3.2, { align:'right' });
+      doc.setFont('helvetica','normal').setTextColor.apply(doc, MUT); doc.text(pct(O.tot), W - M, y + 3.2, { align:'right' });
+      y += 5.6;
+    });
+    y += 2;
+  }
+  if(y + 10 > H - 16){ doc.addPage(); cab(); y = 34; }
+  doc.setFont('helvetica','italic').setFontSize(6.3).setTextColor.apply(doc, MUT);
+  doc.text(doc.splitTextToSize('Certificados: mano de obra certificada a contratistas. Órdenes de compra: materiales comprados con OC. Caja chica y otros gastos: comprobantes de caja chica y cargas directas. Total parcial = suma de las tres columnas. Importes en guaraníes, según los filtros del informe.' + (algunDet ? ' Las líneas de detalle muestran fecha, documento, origen y proveedor o contratista de cada costo.' : ''), W - M*2), M, y);
+  const np = doc.internal.getNumberOfPages();
+  for(let p = 1; p <= np; p++){
+    doc.setPage(p);
+    doc.setDrawColor(226,230,238).setLineWidth(.2); doc.line(M, H - 11, W - M, H - 11);
+    try{ doc.addImage(CX_LOGO, 'PNG', M, H - 8.6, 3.4, 3.5); }catch(e){}
+    doc.setFont('helvetica','normal').setFontSize(6.6).setTextColor(150,150,150);
+    doc.text(s('Resumen elaborado por Conexdata  ·  AXC Constructora  ·  Resumen por obra  ·  ' + o.tit), M + 4.6, H - 6);
+    doc.text('Página ' + p + ' de ' + np, W - M, H - 6, { align:'right' });
+  }
+  doc.save([algunDet ? 'Resumen-por-obra-con-detalle' : 'Resumen-por-obra', limpio(o.tit).slice(0, 40), hoyISO().split('-').reverse().join('-')].join('_') + '.pdf');
 }
 
 /* Ventana del PDF: opciones a la izquierda y vista real a la derecha */
