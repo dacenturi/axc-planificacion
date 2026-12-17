@@ -1786,31 +1786,81 @@ $('lqPdf').onclick = function(){
   });
   y += kh + 7;
   // Gráficos de montos: los mismos que están marcados en pantalla
+  // Ajuste a una hoja: en las vistas sin detalle, los gráficos se achican (alto de fila y cantidad
+  // de filas) para entrar debajo de la tabla, dejando lugar a la nota final. Si ni así entran, van a la hoja siguiente.
+  const unaHoja = !conDet, RESERVA = 12, FMIN = 3.3;
+  const plan = function(lens, fMax, fijo){
+    const pedidas = Math.max.apply(null, lens.map(function(n){ return Math.min(n, 15) + (n > 15 ? 1 : 0); }));
+    const libre = (H - 14 - RESERVA) - y - fijo;
+    if(!unaHoja || pedidas * fMax <= libre) return { fil:fMax, lim:15, cabe:pedidas * fMax <= libre };
+    const f = libre / pedidas;
+    if(f >= FMIN) return { fil:f, lim:15, cabe:true };
+    const filasMax = Math.floor(libre / FMIN), lim = filasMax - 1;
+    if(lim >= 4) return { fil:FMIN, lim:lim, cabe:true };
+    return { fil:fMax, lim:15, cabe:false };
+  };
   const graf = function(tit, sub, L){
     if(!L.length) return;
-    const top = L.slice(0, 15), resto = L.slice(15), tl = L.reduce(function(a,e){ return a + e.v; }, 0), mx = L[0].v || 1;
-    const alto = 9 + (top.length + (resto.length ? 1 : 0)) * 5.4;
-    if(y + alto > H - 20){ doc.addPage(); cab(); y = 34; }
+    let pl = plan([L.length], 5.4, 9);
+    if(!pl.cabe){ doc.addPage(); cab(); y = 34; pl = { fil:5.4, lim:15 }; }
+    const fil = pl.fil, fs = Math.max(5.8, Math.min(7.2, fil * 1.4)), bl = fil * .68;
+    const top = L.slice(0, pl.lim), resto = L.slice(pl.lim), tl = L.reduce(function(a,e){ return a + e.v; }, 0), mx = L[0].v || 1;
     doc.setFont('helvetica','bold').setFontSize(7.8).setTextColor.apply(doc, NAV); doc.text(s(tit), M, y);
     doc.setFont('helvetica','normal').setFontSize(6.6).setTextColor.apply(doc, MUT); doc.text(s(sub + '  ·  ' + L.length + ' en total  ·  Gs. ' + g0(tl)), W - M, y, { align:'right' });
     y += 3;
-    const x0 = M + 50, bw = W - M - 40 - x0;
+    const x0 = M + 50, bw = W - M - 40 - x0, bh = Math.min(2.8, fil * .52);
     top.forEach(function(e, i){
-      if(i % 2 === 0){ doc.setFillColor(248,250,252); doc.rect(M, y, W - M*2, 5.4, 'F'); }
-      doc.setFont('helvetica','bold').setFontSize(7.2).setTextColor.apply(doc, NAV); doc.text(String(i + 1), M + 2.5, y + 3.7, { align:'center' });
-      doc.setFont('helvetica','normal').setFontSize(7.2).setTextColor.apply(doc, TX); doc.text(doc.splitTextToSize(s(e.n), 42)[0], M + 6, y + 3.7);
-      doc.setFillColor(232,236,243); doc.roundedRect(x0, y + 1.3, bw, 2.8, 1.2, 1.2, 'F');
-      doc.setFillColor.apply(doc, NAV); doc.roundedRect(x0, y + 1.3, Math.max(1.2, bw * e.v / mx), 2.8, 1.2, 1.2, 'F');
-      doc.setFont('helvetica','bold').setFontSize(7.2).setTextColor.apply(doc, NAV); doc.text('Gs. ' + g0(e.v), W - M - 13, y + 3.7, { align:'right' });
-      doc.setFont('helvetica','normal').setFontSize(6.8).setTextColor.apply(doc, MUT); doc.text((tl ? (e.v / tl * 100).toLocaleString('es-PY', { maximumFractionDigits:1 }) : '0') + ' %', W - M, y + 3.7, { align:'right' });
-      y += 5.4;
+      if(i % 2 === 0){ doc.setFillColor(248,250,252); doc.rect(M, y, W - M*2, fil, 'F'); }
+      doc.setFont('helvetica','bold').setFontSize(fs).setTextColor.apply(doc, NAV); doc.text(String(i + 1), M + 2.5, y + bl, { align:'center' });
+      doc.setFont('helvetica','normal').setFontSize(fs).setTextColor.apply(doc, TX); doc.text(doc.splitTextToSize(s(e.n), 42)[0], M + 6, y + bl);
+      doc.setFillColor(232,236,243); doc.roundedRect(x0, y + (fil - bh) / 2, bw, bh, 1.1, 1.1, 'F');
+      doc.setFillColor.apply(doc, NAV); doc.roundedRect(x0, y + (fil - bh) / 2, Math.max(1.1, bw * e.v / mx), bh, 1.1, 1.1, 'F');
+      doc.setFont('helvetica','bold').setFontSize(fs).setTextColor.apply(doc, NAV); doc.text('Gs. ' + g0(e.v), W - M - 13, y + bl, { align:'right' });
+      doc.setFont('helvetica','normal').setFontSize(fs - .4).setTextColor.apply(doc, MUT); doc.text((tl ? (e.v / tl * 100).toLocaleString('es-PY', { maximumFractionDigits:1 }) : '0') + ' %', W - M, y + bl, { align:'right' });
+      y += fil;
     });
     if(resto.length){
-      doc.setFont('helvetica','italic').setFontSize(7).setTextColor.apply(doc, MUT); doc.text(s('... y ' + resto.length + ' más'), M + 6, y + 3.7);
-      doc.setFont('helvetica','bold').text('Gs. ' + g0(resto.reduce(function(a,e){ return a + e.v; }, 0)), W - M - 13, y + 3.7, { align:'right' });
-      y += 5.4;
+      doc.setFont('helvetica','italic').setFontSize(fs - .2).setTextColor.apply(doc, MUT); doc.text(s('... y ' + resto.length + ' más'), M + 6, y + bl);
+      doc.setFont('helvetica','bold').text('Gs. ' + g0(resto.reduce(function(a,e){ return a + e.v; }, 0)), W - M - 13, y + bl, { align:'right' });
+      y += fil;
     }
     y += 5;
+  };
+  // Dos gráficos lado a lado, en tarjetas (como en pantalla)
+  const graf2 = function(G2){
+    const gap = 5, cw = (W - M*2 - gap) / 2, cab0 = 12.5;
+    let pl = plan([G2[0][2].length, G2[1][2].length], 4.8, 3 + cab0 + 4 + 6);
+    if(!pl.cabe){ doc.addPage(); cab(); y = 34; pl = { fil:4.8, lim:15 }; }
+    const fil = pl.fil, fs = Math.max(5.6, Math.min(6.8, fil * 1.42)), bl = fil * .7, bh = Math.min(2.4, fil * .5);
+    const filas = function(L){ return Math.min(L.length, pl.lim) + (L.length > pl.lim ? 1 : 0); };
+    const alto = cab0 + Math.max(filas(G2[0][2]), filas(G2[1][2])) * fil + 4;
+    doc.setFont('helvetica','bold').setFontSize(7.8).setTextColor.apply(doc, NAV); doc.text('MONTOS PENDIENTES', M, y); y += 3;
+    G2.forEach(function(g, gi){
+      const x = M + gi * (cw + gap), L = g[2], top = L.slice(0, pl.lim), resto = L.slice(pl.lim), tl = L.reduce(function(a,e){ return a + e.v; }, 0), mx = L[0].v || 1;
+      doc.setDrawColor(222,227,236).setLineWidth(.25); doc.setFillColor(255,255,255); doc.roundedRect(x, y, cw, alto, 2, 2, 'FD');
+      doc.setFont('helvetica','bold').setFontSize(8.2).setTextColor.apply(doc, NAV); doc.text(s(g[0]), x + 4, y + 5.6);
+      doc.setFont('helvetica','normal').setFontSize(6.4).setTextColor.apply(doc, MUT); doc.text(s(g[1] + '  ·  ' + L.length + ' en total  ·  Gs. ' + g0(tl)), x + 4, y + 9.4);
+      doc.setDrawColor(235,238,244).setLineWidth(.2); doc.line(x + 3, y + 11.3, x + cw - 3, y + 11.3);
+      let yy = y + cab0;
+      const xn = x + 4.5, xt = x + 8, xb = x + 44, bw = cw - 44 - 31, xv = x + cw - 10.5, xp = x + cw - 3;
+      top.forEach(function(e, i){
+        doc.setFont('helvetica','bold').setFontSize(fs).setTextColor.apply(doc, NAV); doc.text(String(i + 1), xn, yy + bl, { align:'center' });
+        doc.setFont('helvetica','normal').setFontSize(fs).setTextColor.apply(doc, TX);
+        let nm = s(e.n); while(doc.getTextWidth(nm) > 34.5 && nm.length > 4) nm = nm.slice(0, -2); if(nm !== s(e.n)) nm = nm.replace(/\s+$/, '') + '...';
+        doc.text(nm, xt, yy + bl);
+        doc.setFillColor(232,236,243); doc.roundedRect(xb, yy + (fil - bh) / 2, bw, bh, 1.1, 1.1, 'F');
+        doc.setFillColor.apply(doc, NAV); doc.roundedRect(xb, yy + (fil - bh) / 2, Math.max(1.1, bw * e.v / mx), bh, 1.1, 1.1, 'F');
+        doc.setFont('helvetica','bold').setFontSize(fs).setTextColor.apply(doc, NAV); doc.text('Gs. ' + g0(e.v), xv, yy + bl, { align:'right' });
+        doc.setFont('helvetica','normal').setFontSize(fs - .6).setTextColor.apply(doc, MUT); doc.text(Math.round(tl ? e.v / tl * 100 : 0) + ' %', xp, yy + bl, { align:'right' });
+        if(i < top.length - 1 || resto.length){ doc.setDrawColor(241,243,247).setLineWidth(.15); doc.line(x + 3, yy + fil, x + cw - 3, yy + fil); }
+        yy += fil;
+      });
+      if(resto.length){
+        doc.setFont('helvetica','italic').setFontSize(fs - .2).setTextColor.apply(doc, MUT); doc.text(s('... y ' + resto.length + ' más'), xt, yy + bl);
+        doc.setFont('helvetica','bold').text('Gs. ' + g0(resto.reduce(function(a,e){ return a + e.v; }, 0)), xv, yy + bl, { align:'right' });
+      }
+    });
+    y += alto + 6;
   };
   if(y + 30 > H - 20){ doc.addPage(); cab(); y = 34; }
   doc.setFont('helvetica','bold').setFontSize(7.8).setTextColor.apply(doc, NAV);
@@ -1847,7 +1897,7 @@ $('lqPdf').onclick = function(){
     foot:[[{ content:'TOTAL PARA LIQUIDAR  ·  ' + R.obras.length + ' ' + (R.obras.length === 1 ? G.s : G.p) + '  ·  ' + R.nTA + ' trabajos', colSpan:sp + 1, styles:{ halign:'left' } }]
       .concat(LQ_COLS.map(function(c){ return g0(t[c[0]]); })).concat(tr ? [g0(t.tram)] : [])
       .concat([{ content:'Gs. ' + g0(t.tot), styles:{ fillColor:AMA, textColor:TX } }, { content:'100 %', styles:{ halign:'center' } }, { content:ed(t.min), styles:{ halign:'center' } }])],
-    styles:{ font:'helvetica', fontSize:7.2, cellPadding:1.7, textColor:TX, lineColor:[214,219,228], lineWidth:.15, valign:'middle' },
+    styles:{ font:'helvetica', fontSize:7.2, cellPadding: conTa ? 1.7 : 1.35, textColor:TX, lineColor:[214,219,228], lineWidth:.15, valign:'middle' },
     headStyles:{ fillColor:NAV, textColor:[255,255,255], fontSize:6.8, fontStyle:'bold', halign:'center', valign:'middle' },
     footStyles:{ fillColor:NAV, textColor:[255,255,255], fontSize:7.6, fontStyle:'bold', halign:'right' },
     columnStyles:colSt,
@@ -1862,9 +1912,12 @@ $('lqPdf').onclick = function(){
     didDrawPage:function(d){ if(d.pageNumber > 1) cab(); } });
   y = doc.lastAutoTable.finalY + 7;
   // Gráficos de montos debajo de la tabla (los marcados en pantalla)
-  if(F.gObra) graf('MONTO PENDIENTE POR OBRA', 'Para liquidar', R.gObra);
-  if(F.gCtr) graf('MONTO PENDIENTE POR CONTRATISTA', 'Certificados y cargas directas', R.gCtr);
-  if(y + 12 > H - 16){ doc.addPage(); cab(); y = 34; }
+  if(F.gObra && F.gCtr && R.gObra.length && R.gCtr.length) graf2([['Monto pendiente por obra', 'Para liquidar', R.gObra], ['Monto pendiente por contratista', 'Certificados y cargas directas', R.gCtr]]);
+  else {
+    if(F.gObra) graf('MONTO PENDIENTE POR OBRA', 'Para liquidar', R.gObra);
+    if(F.gCtr) graf('MONTO PENDIENTE POR CONTRATISTA', 'Certificados y cargas directas', R.gCtr);
+  }
+  if(y + 9 > H - 13){ doc.addPage(); cab(); y = 34; }
   doc.setFont('helvetica','italic').setFontSize(6.3).setTextColor.apply(doc, MUT);
   doc.text(doc.splitTextToSize('Para liquidar = costos aprobados de los trabajos por administración, con fecha dentro del período (' + perTxt + '), que todavía no están en ninguna liquidación al cliente vigente. Certificados: mano de obra certificada a contratistas. Órdenes de compra: materiales comprados con OC. Caja chica y otros: comprobantes de caja chica y cargas directas. Antigüedad: días desde el costo más antiguo pendiente hasta la fecha de corte (verde hasta 30, ámbar 31 a 60, rojo más de 60).' + (tr ? ' En trámite: costos sin aprobar todavía; no se suman a lo pendiente.' : '') + ' Importes en guaraníes.', W - M*2), M, y);
   const np = doc.internal.getNumberOfPages();
