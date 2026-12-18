@@ -15,6 +15,7 @@
 <!--
   AXC · Centro de Reportes
   v3.9 · 17/12/2026 · Desarrollado por Conexdata
+  v3.9: el PDF de «Liquidar TA» muestra los mismos indicadores que la pantalla (por origen, antigüedad, obras, trabajos, ya liquidado, precio al cliente) y la vista elegida.
   v3.9: ayuda «i» con el cálculo y un ejemplo en cada columna, indicador y gráfico de «Liquidar TA» y en las columnas y gráficos de «Presupuesto previsto vs real».
   v3.8: Liquidar TA · los coeficientes propios por línea de Certificación se aplican línea por línea (misma clave y redondeo que la liquidación); el trabajo muestra el coeficiente efectivo y «varios»; cada línea, su coeficiente.
   v3.7: «Liquidar TA» con opción discreta «Coeficientes» (mismo permiso que la Vista interna): coeficiente, precio al cliente y margen por obra y por trabajo, en pantalla y PDF.
@@ -1969,31 +1970,78 @@ $('lqPdf').onclick = function(){
   };
   cab();
   let y = 34;
-  const info = [['OBRA', obraT], ['PERÍODO', perTxt], ['FILTROS', lqFiltrosTxt(F)], [G.P.toUpperCase(), String(R.nObrasPend)], ['TRABAJOS', String(R.nTA)], ['COSTOS', String(t.n)], ['ELABORADO POR', (S.perfil && (S.perfil.residente || S.perfil.nombre)) || (S.user && S.user.email) || '-']];
-  const cw = [1.15, 2.1, 1.5, .8, .75, .6, 1.3], cs = cw.reduce(function(a,b){ return a+b; }, 0);
+  const vistaTxt = { obra:'Resumen', ta:'Por trabajo', det:'Con detalle de líneas' }[F.vista] + ' · por ' + G.s;
+  const info = [['OBRA', obraT], ['PERÍODO', P.kind === 'todo' ? 'Todo lo pendiente · al ' + fFecha(ref) : P.lbl + ' · ' + P.sub], ['VISTA', vistaTxt], ['FILTROS', lqFiltrosTxt(F)], ['ELABORADO POR', (S.perfil && (S.perfil.residente || S.perfil.nombre)) || (S.user && S.user.email) || '-']];
+  const cw = [1.1, 1.9, 1.35, 1.5, 1.15], cs = cw.reduce(function(a,b){ return a+b; }, 0);
   let xi = M;
   info.forEach(function(it, i){
     const w = (W - M*2) * cw[i] / cs;
     doc.setFont('helvetica','bold').setFontSize(6.2).setTextColor(139,147,167); doc.text(s(it[0]), xi, y);
-    doc.setFont('helvetica','normal').setFontSize(8.4).setTextColor.apply(doc, TX); doc.text(doc.splitTextToSize(s(it[1]), w - 3)[0] || '-', xi, y + 4.4);
+    let fs = 8.4; doc.setFont('helvetica','normal').setFontSize(fs); while(doc.getTextWidth(s(it[1])) > w - 3 && fs > 6.8){ fs -= .2; doc.setFontSize(fs); }
+    doc.setTextColor.apply(doc, TX); doc.text(doc.splitTextToSize(s(it[1]), w - 3)[0] || '-', xi, y + 4.4);
     xi += w;
   });
-  y += 10;
-  // Tarjetas
-  const K = [['PARA LIQUIDAR', t.tot, t.n + ' costo(s) aprobado(s)', 1]].concat(LQ_COLS.map(function(c){ return [c[1].toUpperCase(), t[c[0]], pct(t[c[0]]) + ' del total', 0]; }))
-    .concat([['MÁS DE 60 DÍAS', t.e90, pct(t.e90) + ' del total', 2]]);
-  const gap = 2.6, kw = (W - M*2 - gap*(K.length-1)) / K.length, kh = 17;
-  K.forEach(function(k, i){
-    const x = M + i*(kw + gap);
-    if(k[3] === 1){ doc.setFillColor.apply(doc, NAV); doc.roundedRect(x, y, kw, kh, 2, 2, 'F'); }
-    else if(k[3] === 2){ doc.setFillColor(253,238,236); doc.setDrawColor(242,198,191).setLineWidth(.25); doc.roundedRect(x, y, kw, kh, 2, 2, 'FD'); }
-    else { doc.setFillColor(247,249,252); doc.setDrawColor(222,227,236).setLineWidth(.25); doc.roundedRect(x, y, kw, kh, 2, 2, 'FD'); }
-    doc.setFont('helvetica','bold').setFontSize(5.9); doc.setTextColor.apply(doc, k[3] === 1 ? [229,198,88] : k[3] === 2 ? [163,45,45] : [139,147,167]); doc.text(s(k[0]), x + 3.2, y + 5);
-    let fs = 11; doc.setFont('helvetica','bold').setFontSize(fs); const vt = 'Gs. ' + g0(k[1]); while(doc.getTextWidth(vt) > kw - 5 && fs > 7.5){ fs -= .5; doc.setFontSize(fs); }
-    doc.setTextColor.apply(doc, k[3] === 1 ? [255,255,255] : k[3] === 2 ? [163,45,45] : NAV); doc.text(vt, x + 3.2, y + 11.2);
-    doc.setFont('helvetica','normal').setFontSize(6.3); doc.setTextColor.apply(doc, k[3] === 1 ? [200,212,232] : MUT); doc.text(s(k[2]), x + 3.2, y + 14.8);
+  y += 8;
+  doc.setDrawColor(226,231,239).setLineWidth(.25); doc.line(M, y, W - M, y); y += 5;
+  // Indicadores: los mismos que en pantalla (v3.9)
+  doc.setFont('helvetica','bold').setFontSize(7.8).setTextColor.apply(doc, NAV); doc.text('INDICADORES', M, y);
+  doc.setFont('helvetica','normal').setFontSize(6.4).setTextColor.apply(doc, MUT); doc.text(s('Pendiente de liquidar al cliente  ·  ' + (P.kind === 'todo' ? 'todo lo pendiente al ' + fFecha(ref) : P.lbl + ' (' + P.sub + ')') + '  ·  lo ya liquidado no se muestra'), W - M, y, { align:'right' });
+  y += 2.8;
+  const pc = function(a, b){ return b ? Math.round(a / b * 100).toLocaleString('es-PY') + ' %' : '-'; };
+  const viejo = R.viejo ? 'Más antiguo: ' + R.viejo.c + ' desde el ' + fFecha(R.viejo.min) + ' (' + lqEdadTxt(diasEntre(R.viejo.min, ref)) + ')' : '-';
+  const KP = [
+    { t:'main', l:'PARA LIQUIDAR', v:'Gs. ' + g0(t.tot), sub:[t.n + (CO ? ' costo(s) sin liquidar' : ' costo(s) aprobado(s) sin liquidar')], co: CO ? ['Precio al cliente Gs. ' + g0(t.prec), 'margen ' + pc(t.mg, t.prec)] : null, w:1.05 },
+    { t:'list', l:'POR ORIGEN', rows: LQ_COLS.map(function(c, i){ return [c[1], [[156,74,134],[58,107,181],[181,138,18]][i], t[c[0]]]; }), w:1.6 },
+    { t:'list', l:'ANTIGÜEDAD', rows:[['Hasta 30 días', [31,122,77], t.e30], ['31 a 60 días', [224,162,27], t.e60], ['Más de 60 días', [163,45,45], t.e90]], w:1.45 },
+    { t:'n', l:G.P.toUpperCase(), v:String(R.nObrasPend), u:'con pendiente', sub:[R.obras.length && R.obras[0].tot ? 'Mayor: ' + R.obras[0].n + ' · ' + pc(R.obras[0].tot, t.tot) : 'Nada pendiente'], w:.9 },
+    { t:'n', l:'TRABAJOS', v:String(R.nTA), u:'con pendiente', sub:[viejo], w:1.05 },
+    { t:'m', l:'YA LIQUIDADO', v:'Gs. ' + g0(t.liq), sub:[tr ? 'En trámite (no liquidable aún): Gs. ' + g0(t.tram) : 'Lo pendiente sobre el total: ' + pc(t.tot, t.tot + t.liq)], w:.95 }
+  ];
+  const port = W < H, filasK = port ? [KP.slice(0,3), KP.slice(3)] : [KP];
+  const gap = 2.6, kh = CO ? 24 : port ? 20 : 22;
+  filasK.forEach(function(F6){
+    const ws = F6.reduce(function(a,k){ return a + k.w; }, 0), libre = W - M*2 - gap*(F6.length-1);
+    let x = M;
+    F6.forEach(function(k){
+      const kw = libre * k.w / ws, px = x + 3;
+      if(k.t === 'main'){ doc.setFillColor.apply(doc, NAV); doc.roundedRect(x, y, kw, kh, 2, 2, 'F'); }
+      else { doc.setFillColor(247,249,252); doc.setDrawColor(222,227,236).setLineWidth(.25); doc.roundedRect(x, y, kw, kh, 2, 2, 'FD'); }
+      doc.setFont('helvetica','bold').setFontSize(5.9); doc.setTextColor.apply(doc, k.t === 'main' ? [229,198,88] : [139,147,167]); doc.text(s(k.l), px, y + 4.6);
+      if(k.t === 'list'){
+        k.rows.forEach(function(r, i){
+          const yy = y + 9.4 + i * 4.4;
+          doc.setFillColor.apply(doc, r[1]); doc.roundedRect(px, yy - 2, 1.9, 1.9, .4, .4, 'F');
+          let fs = 6.6; doc.setFontSize(fs);
+          const vt = 'Gs. ' + g0(r[2]), pt = pc(r[2], t.tot);
+          doc.setFont('helvetica','normal'); const lw = doc.getTextWidth(s(r[0])); doc.setFont('helvetica','bold'); const vw = doc.getTextWidth(vt);
+          while(lw * fs / 6.6 + vw * fs / 6.6 + 14 > kw - 6 && fs > 5.2){ fs -= .2; }
+          doc.setFontSize(fs);
+          doc.setFont('helvetica','normal').setTextColor.apply(doc, TX); doc.text(s(r[0]), px + 3, yy);
+          doc.setFont('helvetica','bold').setTextColor.apply(doc, NAV); doc.text(vt, x + kw - 11, yy, { align:'right' });
+          doc.setFont('helvetica','normal').setFontSize(fs - .6).setTextColor.apply(doc, MUT); doc.text(pt, x + kw - 3, yy, { align:'right' });
+        });
+      } else {
+        let fs = k.t === 'n' ? 13 : 11; doc.setFont('helvetica','bold').setFontSize(fs);
+        while(doc.getTextWidth(k.v) > kw - 6 && fs > 7.5){ fs -= .5; doc.setFontSize(fs); }
+        doc.setTextColor.apply(doc, k.t === 'main' ? [229,198,88] : NAV); doc.text(k.v, px, y + 10.6);
+        if(k.u){ const vw = doc.getTextWidth(k.v); doc.setFont('helvetica','bold').setFontSize(7).setTextColor(85,96,122); doc.text(k.u, px + vw + 1.6, y + 10.6); }
+        let yy = y + 14.2;
+        doc.setFont('helvetica','normal').setFontSize(6.1); doc.setTextColor.apply(doc, k.t === 'main' ? [200,212,232] : MUT);
+        k.sub.forEach(function(tx){ doc.splitTextToSize(s(tx), kw - 6).slice(0, 2).forEach(function(l){ doc.text(l, px, yy); yy += 2.7; }); });
+        if(k.co){
+          yy = y + kh - 5.6;
+          doc.setDrawColor(70,95,140).setLineWidth(.2); doc.line(px, yy - 2.3, x + kw - 3, yy - 2.3);
+          doc.setFont('helvetica','normal').setFontSize(6.1).setTextColor(200,212,232); doc.text('Precio al cliente', px, yy);
+          let f2 = 7.2; doc.setFont('helvetica','bold').setFontSize(f2); while(doc.getTextWidth(s(k.co[0].replace('Precio al cliente ',''))) > kw - 6 - doc.getTextWidth('Precio al cliente ') * f2 / 6.1 && f2 > 5.6){ f2 -= .2; doc.setFontSize(f2); }
+          doc.setTextColor(229,198,88); doc.text(s(k.co[0].replace('Precio al cliente ','')), x + kw - 3, yy, { align:'right' });
+          doc.setFont('helvetica','normal').setFontSize(6.1).setTextColor(200,212,232); doc.text(s('Margen ' + k.co[1].replace('margen ','')), px, yy + 3);
+        }
+      }
+      x += kw + gap;
+    });
+    y += kh + gap;
   });
-  y += kh + 7;
+  y += 7 - gap;
   // Gráficos de montos: los mismos que están marcados en pantalla
   // Ajuste a una hoja: en las vistas sin detalle, los gráficos se achican (alto de fila y cantidad
   // de filas) para entrar debajo de la tabla, dejando lugar a la nota final. Si ni así entran, van a la hoja siguiente.
