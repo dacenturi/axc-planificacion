@@ -802,6 +802,8 @@ tr:hover .eord,.lin:hover .eord,.lin-card:hover .eord,.eord:focus-within{opacity
 .ta-info{font-size:12px;color:#1F5C3A;margin-top:6px;line-height:1.45}
 .ta-hint{font-size:12px;color:#5A6272;margin-top:4px;line-height:1.45}
 .ct-card.ta.on{border-color:#1F5C3A;background:#EEF6F1}.ct-card.ta.on .ct-chk{background:#1F5C3A;border-color:#1F5C3A;color:#fff}
+.ct-card.pu.on{border-color:#15427A;background:#EEF4FC}.ct-card.pu.on .ct-chk{background:#15427A;border-color:#15427A;color:#fff}
+.pu-mot{margin-top:6px;font-size:12px;color:#15427A}.pu-mot a{margin-left:6px;font-weight:700}
 .tae-rec{background:#F4F7FB;border:1px solid #D6E0EE;border-radius:10px;padding:8px 12px;font-size:12.5px;color:#2B3340}
 .tae-rec ol{margin:4px 0 0;padding-left:18px;line-height:1.5}
 .tae-l{display:grid;gap:8px;max-height:46vh;overflow:auto;padding:2px}
@@ -1528,7 +1530,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.73 · «Trabajo puntual del presupuesto»: se certifica directo contra un presupuesto aprobado y el contrato puntual se crea, numera y cierra solo al aprobar · v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
   </div>
 </div>
 
@@ -2476,7 +2478,7 @@ async function cerrarEditor(){
     if(!r.ok) return;
   }
   document.getElementById('edOv').hidden = true;
-  ed.open=false; ed.id=null; ed.med={}; ed.fotos={}; ed.lineas=[]; ed.copiaDe='';
+  ed.open=false; ed.id=null; ed.med={}; ed.fotos={}; ed.lineas=[]; ed.copiaDe=''; ed.puntual=null;
   ed.docs=[]; ed.docsGuardados=[]; ed.docsQuitar=[];   // v13.28
   ed.sinPlanMotivo = '';   // v13.36
 }
@@ -2512,7 +2514,7 @@ async function abrirEditor(id, opt){
   const copia = !!(opt && opt.copia && id);   // v13.8 · copia: certificado nuevo armado desde otro
   const idOrigen = id;
   if(copia) id = null;
-  ed.copiaDe = '';
+  ed.copiaDe = ''; ed.puntual = null;   // v13.73
   ed.open=true; ed.id=id; ed.med={}; ed.fotos={}; ed.lineas=[]; ed.hist={}; ed.presus=[]; ed.libre=false; ed.ordenPrevio={}; ed.estadoPrevio=''; ed.motivoReapertura='';
   ed.buscar=''; ed.filtro=''; ed.ubicaciones=[]; ed.sel={}; ed.ctSel=[]; ed.contraPrevio='';
   // v13.28 · Documentación del certificado: los de un certificado guardado se traen; en una copia no se copian
@@ -2590,8 +2592,11 @@ async function abrirEditor(id, opt){
             libre: (!it.rubro_codigo && !it.contrato_item_id) || (!!it.trabajo_admin && !it.contrato_item_id) });
         }
         // v13.8 · En una copia la medición arranca en 0 (se conserva precio y ubicación)
+        let _obs = it.observacion||'';
+        { const mP = PUNT_RE.exec(_obs);   // v13.73 · trabajo puntual
+          if(mP && (!it.contrato_item_id || copia)){ _obs = mP[2] || ''; ed.puntual = { motivo:mP[1] || '' }; } }   // ya aprobado: la marca se conserva
         ed.med[k] = { cant: copia ? '' : (Number(it.cantidad)||0), precio:Number(it.precio_unit)||0,
-                      ubicacion:it.ubicacion||'', obs: copia ? '' : (it.observacion||'') };
+                      ubicacion:it.ubicacion||'', obs: copia ? '' : _obs };
         // v10.0 · La clasificación vuelve con la línea: antes se perdía y el
         // certificado con trabajos sin presupuesto no se podía volver a guardar.
         if(it.clasificacion === 'indirecto' || it.clasificacion === 'a_presupuestar' || it.clasificacion === 'administracion') ed.med[k].clasif = it.clasificacion;
@@ -2605,7 +2610,7 @@ async function abrirEditor(id, opt){
           if(lx && mA && !it.contrato_item_id && it.fuera_contrato){ lx.adendaPend = { numero:mA[1] }; } }
         // Contrato del que viene la línea: el certificado queda «por contrato»
         const cid = ctDeItem(it.contrato_item_id);
-        if(cid && ed.ctSel.indexOf(cid) < 0) ed.ctSel.push(cid);
+        if(cid && ed.ctSel.indexOf(cid) < 0 && !(ed.puntual && PUNT_RE.test(it.observacion||''))) ed.ctSel.push(cid);
         ed.sel[k] = true;
       });
       // Las fotos ya subidas vuelven al editor: si no, al volver a guardar se
@@ -3379,7 +3384,7 @@ document.getElementById('edContra').onchange = async function(){
     if(!r.ok){ this.value = ed.contraPrevio; return; }
   }
   ed.contraPrevio = this.value;
-  ed.ctSel = []; ed.presus = []; ed.libre = false; ed.sel = {}; ed.med = {}; ed.fotos = {}; ed.lineas = []; ed.taCert = null;
+  ed.ctSel = []; ed.presus = []; ed.libre = false; ed.sel = {}; ed.med = {}; ed.fotos = {}; ed.lineas = []; ed.taCert = null; ed.puntual = null;
   const ofr = document.getElementById('edObraFiltro'); if(ofr){ ofr.value = ''; ofr.classList.remove('req'); }
   renderChips(); llenarObraFiltro();
   actualizarPaso2();
@@ -3404,6 +3409,7 @@ document.getElementById('edContra').onchange = async function(){
    «➕ Trabajo fuera del contrato» y va a Gastos a presupuestar.            */
 function modoCert(){
   if(ed.ctSel && ed.ctSel.length) return 'contrato';
+  if(ed.puntual) return 'presu';   // v13.73 · trabajo puntual: se certifica contra el presupuesto, el contrato se crea al aprobar
   if(ed.libre) return 'sin';
   if(ed.presus && ed.presus.length) return 'presu';
   return '';
@@ -3447,13 +3453,16 @@ function aplicarModo(){
       lib.title = 'Ningún contrato cubre el trabajo: se carga con precio a mano, con obra, clasificación y motivo';
     }
   }
+  const pAdd = document.getElementById('edPresuAdd'); if(pAdd) pAdd.style.display = ed.puntual ? '' : 'none';   // v13.73
   const t2 = document.getElementById('edPaso2Tit');
-  if(t2) t2.textContent = modo === 'presu' ? 'Presupuestos del certificado (carga anterior)'
+  if(t2) t2.textContent = ed.puntual ? 'Trabajo puntual del presupuesto' : modo === 'presu' ? 'Presupuestos del certificado (carga anterior)'
     : (modo === 'contrato' && ed.ctSel.length > 1 ? ('Contratos a certificar · '+ed.ctSel.length+' elegidos') : 'Contratos a certificar');
   const box = document.getElementById('edPresuBox');
   if(box) box.style.display = (modo === 'presu') ? '' : 'none';
   const ph = document.getElementById('edPresuHint');
-  if(ph) ph.textContent = modo === 'presu'
+  if(ph) ph.textContent = ed.puntual
+    ? 'Elegí el presupuesto aprobado y cargá lo medido. Al aprobar el certificado se crea solo el contrato puntual (numerado y cerrado) con lo certificado.'
+    : modo === 'presu'
     ? 'Este certificado se cargó por presupuesto, antes de la carga por contrato. Se puede corregir y guardar como está.' : '';
   const at = document.getElementById('edAddTodos');
   if(at) at.textContent = modo === 'contrato' ? 'Agregar todos los trabajos del contrato' : 'Agregar todos los rubros';
@@ -3490,11 +3499,136 @@ async function ctToggle(id){
     await cargarLineas();
     return;
   }
+  if(ed.puntual && !(await salirPuntual())) return;   // v13.73
   ed.libre = false; ed.taCert = null;   // si venía sin contrato, lo cargado queda
   ed.ctSel.push(id);
   ctAviso(); aplicarModo();
   await ctTraer(id);
   renderChips(); llenarObraFiltro(); aplicarModo(); renderLineas();
+}
+
+/* ═══ v13.73 · TRABAJO PUNTUAL DEL PRESUPUESTO ══════════════════════════
+   Para un trabajo de una sola vez: se certifica directo contra un presupuesto
+   aprobado, sin hacer antes el contrato. Cada línea queda marcada «Contrato
+   puntual: motivo». Al APROBAR el certificado se crea solo el contrato (tipo
+   presupuesto, con lo certificado como cantidad y precio pactado), se numera,
+   lo aprueba el residente, queda CERRADO y las líneas pasan a consumirlo.
+   Sin tope de monto. Si se supera el saldo del presupuesto, se justifica
+   como en cualquier certificado.                                          */
+const PUNT_RE = /^Contrato puntual: (.*?)(?: ¦ ([\s\S]*))?$/;
+async function puntualPedirMotivo(actual){
+  const r = await axcDialog({ tono:'', icono:'📋', titulo:'Trabajo puntual del presupuesto',
+    subtitulo:'Se certifica sin contrato previo · el contrato se crea al aprobar',
+    mensaje:'Usalo para un trabajo de <b>una sola vez</b>. Si el contratista va a seguir haciendo ese rubro, conviene hacer el contrato en Contratos.',
+    html:'<label class="ax-l">Motivo *</label><input id="puMot" class="ax-in" maxlength="200" value="'+escapeHtml(actual||'')+'" placeholder="Ej. Picado de una losa puntual del Nivel 2, se hace una sola vez">'+
+         '<div class="ax-hint" id="puErr" style="color:#B42B2B;min-height:1em"></div>',
+    ok: actual ? 'Guardar el motivo' : 'Seguir con el trabajo puntual', cancelar:'Volver',
+    validar:function(box){
+      if(String((box.querySelector('#puMot')||{}).value||'').trim().length < 8) return axMarcar(box,'#puMot','#puErr','<b>Motivo:</b> contá en pocas palabras por qué es un trabajo puntual (al menos 8 caracteres).');
+      return true;
+    }
+  });
+  if(!r.ok) return null;
+  return String(r.box.querySelector('#puMot').value||'').trim();
+}
+async function modoPuntual(){
+  if(ed.ctSel && ed.ctSel.length){
+    await axcDialog({ tono:'', icono:'📋', titulo:'Este certificado ya es por contrato',
+      mensaje:'Un trabajo puntual va en un <b>certificado aparte</b>, sin contrato elegido. Destildá el contrato y elegí esta tarjeta de nuevo, o cargá el rubro con «➕ Trabajo no contratado» (va por adenda).',
+      ok:'Entendido', cancelar:null });
+    return;
+  }
+  const conLibres = (ed.lineas||[]).some(function(l){ const m = ed.med[keyLinea(l.rubro_codigo,l.codigo_insumo,l.descripcion,l.presupuesto)]; return l.libre && m && Number(m.cant) > 0; });
+  if(conLibres){
+    const r0 = await axcDialog({ tono:'warn', icono:'⚠', titulo:'Pasar a trabajo puntual',
+      mensaje:'Lo cargado como trabajo sin contrato o por administración se borra de este certificado.', ok:'Seguir', cancelar:'Volver' });
+    if(!r0.ok) return;
+  }
+  const mot = await puntualPedirMotivo('');
+  if(!mot) return;
+  ed.libre = false; ed.taCert = null; ed.presus = []; ed.sel = {}; ed.med = {}; ed.fotos = {}; ed.lineas = [];
+  ed.puntual = { motivo:mot };
+  ed.tocado = true;
+  const of = document.getElementById('edObraFiltro'); if(of) of.classList.remove('req');
+  presuOpciones(); renderChips(); llenarObraFiltro(); ctAviso(); aplicarModo();
+  await cargarLineas();
+  const inp = document.getElementById('edPresuBuscar'); if(inp){ inp.disabled = false; setTimeout(function(){ try{ inp.focus(); presuPop(true); }catch(e){} }, 80); }
+}
+async function salirPuntual(preguntar){
+  if(!ed.puntual) return true;
+  const med = (ed.lineas||[]).some(function(l){ const m = ed.med[keyLinea(l.rubro_codigo,l.codigo_insumo,l.descripcion,l.presupuesto)]; return m && Number(m.cant) > 0; });
+  if(med || preguntar){
+    const r = await axcDialog({ tono:'warn', icono:'⚠', titulo:'Dejar el trabajo puntual',
+      mensaje: med ? 'Se borra lo medido contra el presupuesto en este certificado.' : 'El certificado deja de ser un trabajo puntual.',
+      ok:'Dejar el trabajo puntual', cancelar:'Volver' });
+    if(!r.ok) return false;
+  }
+  ed.puntual = null; ed.presus = []; ed.sel = {}; ed.med = {}; ed.fotos = {}; ed.lineas = [];
+  presuOpciones(); renderChips(); ctAviso(); aplicarModo();
+  await cargarLineas();
+  return true;
+}
+function puntualPlan(c, its){
+  const L = (its||[]).filter(function(x){ return !x.contrato_item_id && x.clasificacion === 'presupuesto' && PUNT_RE.test(x.observacion||''); });
+  if(!L.length) return null;
+  const motivo = ((PUNT_RE.exec(L[0].observacion||'')||[])[1] || '').trim();
+  const filas = L.map(function(x){
+    const q = Number(x.cantidad)||0, p = Math.round(Number(x.precio_unit)||0);
+    return { item:x, cantidad:q, precio:p, monto: Math.round(Number(x.subtotal) || q*p) };
+  });
+  const pps = []; L.forEach(function(x){ const pp = String(x.presupuesto||'').trim(); if(pp && pps.indexOf(pp) < 0) pps.push(pp); });
+  return { filas:filas, motivo:motivo, pps:pps, monto: filas.reduce(function(a,f){ return a + f.monto; }, 0) };
+}
+async function puntualCrear(c, plan){
+  const quien = (state.profile && (state.profile.residente||state.profile.nombre)) || (state.user && state.user.email) || '';
+  const now = new Date().toISOString(), hoy = String(c.fecha || hoyISO()).slice(0,10);
+  // Contratista del módulo Contratos (se crea si todavía no está)
+  const rk = await sb.from('contratistas').select('id,nombre');
+  if(rk.error) throw rk.error;
+  let k = (rk.data||[]).filter(function(x){ return norm(x.nombre||'') === norm(c.contratista||''); })[0];
+  if(!k){
+    let ri = await sb.from('contratistas').insert({ nombre:c.contratista, activo:true }).select('id,nombre').single();
+    if(ri.error && /activo/i.test(ri.error.message||'')) ri = await sb.from('contratistas').insert({ nombre:c.contratista }).select('id,nombre').single();
+    if(ri.error) throw ri.error;
+    k = ri.data;
+  }
+  const cab = { tipo:'presupuesto', modalidad:'precio_unitario', contratista_id:k.id, obra:c.obra||null, presupuesto:plan.pps[0]||null,
+    fecha:hoy, inicio:hoy, anticipo:0, encargado:quien,
+    alcance:'Trabajo puntual certificado en '+(c.numero||'')+'. Motivo: '+plan.motivo,
+    observaciones:'Contrato puntual: se creó solo al aprobar el certificado '+(c.numero||'')+', sin contrato previo. Queda cerrado.',
+    monto_estimado:plan.monto, nombre:('Puntual · '+plan.motivo).slice(0,120),
+    creado_por:quien, creado_en:now, actualizado_por:quien, actualizado_en:now };
+  let r = await sb.from('contratos').insert(cab).select('id').single();
+  if(r.error && /nombre/i.test(r.error.message||'')){ delete cab.nombre; r = await sb.from('contratos').insert(cab).select('id').single(); }
+  if(r.error) throw r.error;
+  const cid = r.data.id;
+  const deshacer = async function(){ try{ await sb.from('contrato_items').delete().eq('contrato_id', cid); await sb.from('contratos').delete().eq('id', cid); }catch(e){} };
+  const filas = plan.filas.map(function(f, i){
+    const x = f.item, rd = x.rubro_desc || '', ds = x.descripcion || '';
+    return { contrato_id:cid, adenda:0, orden:i+1, presupuesto:x.presupuesto || cab.presupuesto, sector:x.sector||null,
+      capitulo:(/^(\d{2})\./.exec(x.rubro_codigo||'')||[])[1] || null, rubro_codigo:x.rubro_codigo||null,
+      descripcion: (rd && ds && norm(rd) !== norm(ds)) ? (rd+' · '+ds) : (rd || ds), unidad:x.unidad||null,
+      cantidad:f.cantidad, precio_pactado:f.precio,
+      precio_referencia: Number(x.precio_presup) ? Math.round(Number(x.precio_presup)) : null, referencia_origen: Number(x.precio_presup) ? 'presupuesto' : null,
+      es_adicional:false, creado_por:quien };
+  });
+  const ri = await sb.from('contrato_items').insert(filas).select('id,orden');
+  if(ri.error){ await deshacer(); throw ri.error; }
+  const ra = await sb.rpc('aprobar_contrato', { p_id:cid, p_usuario:quien });
+  if(ra.error){ await deshacer(); throw ra.error; }
+  const numero = ra.data || '';
+  let rc = await sb.from('contratos').update({ estado:'Cerrado', cerrado_por:quien, cerrado_en:now }).eq('id', cid);
+  if(rc.error) rc = await sb.from('contratos').update({ estado:'Cerrado' }).eq('id', cid);
+  if(rc.error) console.warn('contrato puntual: no se pudo cerrar', rc.error);
+  const porOrden = {}; (ri.data||[]).forEach(function(x){ porOrden[x.orden] = x.id; });
+  for(let i = 0; i < plan.filas.length; i++){
+    const itId = porOrden[i+1]; if(!itId) continue;
+    const u = await sb.from('certificado_items').update({ contrato_item_id:itId, fuera_contrato:false, clasificacion:'contrato' }).eq('id', plan.filas[i].item.id);
+    if(u.error) throw u.error;
+  }
+  try{ await sb.from('certificados').update({ contrato_id:cid }).eq('id', c.id); }catch(e){}
+  try{ await sb.from('auditoria').insert({ entidad:'contrato', referencia:numero, accion:'crear_puntual', detalle:{ certificado:c.numero, motivo:plan.motivo, monto:plan.monto, lineas:plan.filas.length }, usuario:quien, fecha:now }); }catch(e){}
+  return numero;
 }
 
 /* «Trabajo sin contrato»: solo cuando ningún contrato cubre el trabajo */
@@ -3615,6 +3749,9 @@ function revisarCertificado(ctx){
   }else if(modo === ''){
     B.push({ campo:'Contrato', foco:null,
       txt:'Elegí el contrato a certificar (paso 2). Si ningún contrato cubre el trabajo, elegí la tarjeta <b>«Trabajo sin contrato»</b>.' });
+  }
+  if(ctx.contratista && ed.puntual && !(ed.presus||[]).length){   // v13.73
+    B.push({ campo:'Presupuesto', foco:'edPresuBuscar', txt:'Trabajo puntual: elegí el <b>presupuesto aprobado</b> contra el que se certifica (paso 2).' });
   }
   const f = (document.getElementById('edFecha')||{}).value || '';
   if(!f){
@@ -5965,7 +6102,7 @@ function ctAviso(){
   if(!box){ box = document.createElement('div'); box.id = 'ctAviso'; anchor.parentNode.insertBefore(box, anchor); }
   const contra = (document.getElementById('edContra')||{}).value || '';
   const modo = modoCert();
-  if(!contra || modo === 'presu'){
+  if(!contra || (modo === 'presu' && !ed.puntual)){
     box.style.display = contra ? 'none' : '';
     box.innerHTML = contra ? '' : '<div class="ct-nota">Elegí primero el contratista: se muestran sus contratos.</div>';
     return;
@@ -6006,10 +6143,19 @@ function ctAviso(){
     (taC ? '<span class="ct-l2">'+escapeHtml(taC.codigo+' · '+taC.nombre)+'</span><span class="ct-l3">'+escapeHtml(taC.obra)+' · tocá para cambiar</span>'
          : '<span class="ct-l2">Certificado aparte para un trabajo</span><span class="ct-l3">Elegís el número (o lo creás)</span>')+
     '</span></button>';
+  html += '<button type="button" class="ct-card pu'+(ed.puntual?' on':'')+'" data-puntual="1" title="Trabajo de una sola vez: se certifica directo del presupuesto aprobado, sin hacer antes el contrato">'+   // v13.73
+    '<span class="ct-chk">'+(ed.puntual?'✓':'')+'</span><span>'+
+    '<b>📋 Trabajo puntual del presupuesto</b>'+
+    '<span class="ct-l2">Sin hacer el contrato antes</span>'+
+    '<span class="ct-l3">El contrato se crea solo al aprobar</span></span></button>';
   html += '</div>';
   html += '<div class="ct-mas"><button type="button" class="ct-nuevo" data-ctrnuevo>📑 ¿No está el contrato? Crealo en Contratos</button>'+
           '<span>Se abre en otra pestaña con este contratista; al volver, aparece acá.</span></div>';
-  html += '<div class="ct-nota">'+(modo === 'contrato'
+  html += '<div class="ct-nota">'+(ed.puntual
+      ? '✓ <b>Trabajo puntual:</b> elegí el <b>presupuesto aprobado</b> acá abajo y cargá lo medido de cada rubro. Si una cantidad supera el saldo del presupuesto, se pide la justificación. '+
+        'Al <b>aprobar</b> el certificado se crea solo el contrato puntual con lo certificado (numerado, aprobado por vos y cerrado).'+
+        '<div class="pu-mot">Motivo: <b>'+escapeHtml(ed.puntual.motivo||'—')+'</b><a href="#" data-pumot>cambiar</a></div>'
+      : modo === 'contrato'
       ? '✓ <b>'+ed.ctSel.length+' contrato(s) elegido(s).</b> Obra, presupuesto, rubros, precio y saldo salen del contrato.'+
         ((CT.contratos||[]).length > ed.ctSel.length ? ' Podés <b>sumar otro contrato</b> del mismo contratista tildando su tarjeta: cada uno se certifica contra su propio presupuesto y saldo.' : '')+
         ' Si el contratista hizo algo que <b>no está en su contrato</b>, usá <b>«➕ Trabajo no contratado»</b>.'
@@ -6023,9 +6169,14 @@ function ctAviso(){
     b.onclick = function(){ ctToggle(Number(b.getAttribute('data-ct'))); };
   });
   const bt = box.querySelector('[data-tacert]');
-  if(bt) bt.onclick = function(){ taCertificado(); };
+  if(bt) bt.onclick = async function(){ if(ed.puntual && !(await salirPuntual())) return; taCertificado(); };
+  const bp = box.querySelector('[data-puntual]');   // v13.73
+  if(bp) bp.onclick = function(){ if(ed.puntual) salirPuntual(true); else modoPuntual(); };
+  const bm = box.querySelector('[data-pumot]');
+  if(bm) bm.onclick = async function(ev){ ev.preventDefault(); const m = await puntualPedirMotivo(ed.puntual && ed.puntual.motivo); if(m){ ed.puntual.motivo = m; ed.tocado = true; ctAviso(); } };
   const bs = box.querySelector('[data-sin]');
-  if(bs) bs.onclick = function(){
+  if(bs) bs.onclick = async function(){
+    if(ed.puntual && !(await salirPuntual())) return;
     if(ed.taCert){ ed.taCert = null; ctAviso(); aplicarModo(); renderLineas(); return; }
     if(modoCert() === 'sin' && !(ed.lineas||[]).some(function(l){ return l.libre; })){ quitarPresu('__libre'); return; }
     modoSinContrato();
@@ -6089,7 +6240,7 @@ async function cargarLineas(){
 
   // v6.0 · Contratos vigentes del contratista: precios y saldos
   await ctCargar((document.getElementById('edContra')||{}).value, ed.id);
-  if(!ed.presus.length && CT.items.length){
+  if(!ed.presus.length && CT.items.length && !ed.puntual){
     ed.lineas = [];
     ctVincular();
     ed.lineas = ed.lineas.concat(libres);
@@ -6101,7 +6252,8 @@ async function cargarLineas(){
   if(!ed.presus.length){
     ed.lineas = libres;
     if(!ed.libre && !libres.length){
-      cont.innerHTML = '<div class="vacio"><b>Agregá al menos un presupuesto.</b><br><small>Podés sumar varios, incluso de obras distintas, para un mismo contratista.</small></div>';
+      cont.innerHTML = ed.puntual ? '<div class="vacio"><b>Elegí el presupuesto aprobado</b> del trabajo puntual (paso 2).<br><small>Escribí el N° (ej. PP75), la obra o la descripción y elegilo de la lista.</small></div>'
+        : '<div class="vacio"><b>Agregá al menos un presupuesto.</b><br><small>Podés sumar varios, incluso de obras distintas, para un mismo contratista.</small></div>';
       document.getElementById('edSector').innerHTML = '<option value="">Todos los sectores</option>';
       actualizarTotales();
       return;
@@ -8733,7 +8885,7 @@ function medidas(){
     out.push({
       linea:l, key:k, orden:i, cantidad:cant, precio_unit:precio,
       contrato_item_id: l.contrato_item_id || null,
-      fuera_contrato: !!(CT.items.length && !l.contrato_item_id),
+      fuera_contrato: !!((CT.items.length || ed.puntual) && !l.contrato_item_id),
       clasificacion: l.contrato_item_id ? 'contrato'
                    : (m.clasif || (l.libre ? 'a_presupuestar' : 'presupuesto')),
       trabajo_admin: m.ta || l.admin || null,          // v11.20 · trabajo por administración
@@ -8747,7 +8899,9 @@ function medidas(){
                 : (uMix(l) ? Math.round(precio * cant - presuDeMedido(l, cant))
                            : (!globalMalMedido(l.unidad, cant, l.cant_presup) ? Math.round((precio - l.precio_presup) * cant) : 0)),
       unidad_incompatible: !uMix(l) && globalMalMedido(l.unidad, cant, l.cant_presup),
-      ubicacion:(m.ubicacion||'').trim(), observacion:[(m.obs||'').trim(), etResumen(k)].filter(Boolean).join(' · '),   // v13.31 · etapas
+      ubicacion:(m.ubicacion||'').trim(), observacion:(function(o){   // v13.73 · trabajo puntual: la marca va adelante
+        return (ed.puntual && !l.contrato_item_id && !l.libre && !m.clasif) ? ('Contrato puntual: '+(ed.puntual.motivo||'')+(o ? ' ¦ '+o : '')) : o;
+      })([(m.obs||'').trim(), etResumen(k)].filter(Boolean).join(' · ')),   // v13.31 · etapas
       excedente: cant > disp, sin_referencia: l.libre || !(l.precio_presup>0),
       fotos: ed.fotos[k] || []
     });
@@ -12577,6 +12731,14 @@ async function cambiarEstado(id, estado){
     // v11.1 · Rubros del presupuesto fuera del contrato: al aprobar se agregan
     // como adenda al contrato. Se avisa en la misma confirmación.
     const plan = await adendaPlan(c, its);
+    const planPu = puntualPlan(c, its);   // v13.73
+    const avisoPu = planPu
+      ? '<div style="margin-top:14px;padding:12px 14px;border:2px solid #15427A;background:#EEF4FC;border-radius:10px;color:#15427A">'+
+          '<b style="font-size:14.5px">📋 Al aprobar se crea el contrato puntual</b><br>'+
+          'Contratista <b>'+escapeHtml(c.contratista||'')+'</b> · presupuesto <b>'+escapeHtml(planPu.pps.join(', ')||'—')+'</b> · <b>'+planPu.filas.length+' trabajo(s)</b> por <b>'+gs(planPu.monto)+'</b>. '+
+          'Se numera, queda aprobado a nombre de <b>'+escapeHtml(state.profile.residente || state.profile.nombre || 'el residente')+'</b> y se cierra: lo pactado es exactamente lo certificado.'+
+          '<small style="display:block;margin-top:6px">Motivo: '+escapeHtml(planPu.motivo||'—')+'</small></div>'
+      : '';
     const avisoAd = plan
       ? '<div style="margin-top:14px;padding:12px 14px;border:2px solid #1B5524;background:#F1FAF3;border-radius:10px;color:#1B3A24">'+
           '<b style="font-size:14.5px">📑 Al aprobar se agrega la Adenda A'+plan.n+' al contrato '+escapeHtml(plan.ct.numero||'')+'</b><br>'+
@@ -12596,11 +12758,11 @@ async function cambiarEstado(id, estado){
               (avisos.length ? '<br><br><span style="color:#8a6d10">⚠ '+avisos.join(' · ')+'.</span>' : '')+
               '<br><br>Después de aprobar vas a poder cargarle el <b>anticipo</b> y el <b>préstamo</b> a descontar '+
               'para obtener el saldo a cobrar.'+
-              (fgPrev ? '' : '<br><br>✍ <b>Al confirmar se pide tu firma digital, solo esta vez</b>: queda guardada y en las próximas aprobaciones se aplica sola. Sale como firma del residente en el certificado y en la orden de pago.')+avisoAd,
+              (fgPrev ? '' : '<br><br>✍ <b>Al confirmar se pide tu firma digital, solo esta vez</b>: queda guardada y en las próximas aprobaciones se aplica sola. Sale como firma del residente en el certificado y en la orden de pago.')+avisoAd+avisoPu,
       html: fgPrev ? firmaPreviewHTML(fgPrev) : '',
       lista: ordSec.map(s=>'📁 <b>'+escapeHtml(s)+'</b> · '+porSec[s].n+' trabajo(s) · <b>'+gs(porSec[s].total)+'</b>')
              .concat(['&nbsp;', '<b>TOTAL A CERTIFICAR: '+gs(total)+'</b>']),
-      ok: plan ? 'Firmar, aprobar y agregar la adenda' : 'Firmar y aprobar', cancelar:'Revisar de nuevo'
+      ok: plan ? 'Firmar, aprobar y agregar la adenda' : (planPu ? 'Firmar, aprobar y crear el contrato' : 'Firmar y aprobar'), cancelar:'Revisar de nuevo'
     });
     if(!r.ok) return;
     /* v11.4 · Aprobar incluye la firma digital del residente: un paso menos
@@ -12619,6 +12781,18 @@ async function cambiarEstado(id, estado){
         console.warn('adenda al aprobar', e);
         await axcDialog({ tono:'warn', icono:'⚠', titulo:'No se pudo agregar la adenda',
           mensaje:'El certificado <b>no se aprobó</b>, para que no quede pagado un rubro que no está en el contrato.<br><small>'+escapeHtml(e.message||String(e))+'</small>',
+          ok:'Entendido', cancelar:null });
+        return;
+      }
+    }
+    if(planPu){   // v13.73
+      try{
+        const nCt = await puntualCrear(c, planPu);
+        showToast('Contrato puntual '+(nCt||'')+' creado', 'success', planPu.filas.length+' trabajo(s) · '+gs(planPu.monto)+' · aprobado y cerrado');
+      }catch(e){
+        console.warn('contrato puntual al aprobar', e);
+        await axcDialog({ tono:'warn', icono:'⚠', titulo:'No se pudo crear el contrato puntual',
+          mensaje:'El certificado <b>no se aprobó</b>, para que no quede pagado un trabajo sin su contrato. Probá de nuevo; si sigue, avisá a administración.<br><small>'+escapeHtml(e.message||String(e))+'</small>',
           ok:'Entendido', cancelar:null });
         return;
       }
