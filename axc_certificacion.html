@@ -1528,7 +1528,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
   </div>
 </div>
 
@@ -2734,46 +2734,38 @@ async function cargarAntecedentes(){
 /* Trae los mismos trabajos del certificado anterior, con su ubicación y su
    precio, y las cantidades en blanco. Es el caso más común: se certifica lo
    mismo de la quincena pasada con otro avance. */
+/* v13.72 · «Continuar desde este»: arma un certificado NUEVO con los trabajos del último certificado del
+   contratista (contrato, trabajos sin contrato, trabajos por administración, obra y sector), con la medición
+   en blanco. Usa el mismo armado que «Copiar certificado». La versión anterior se armaba con el modelo viejo
+   (presupuestos sueltos) y en los certificados por contrato o sin contrato no traía nada. */
 async function continuarDesde(numero){
   if(!numero) return;
   try{
-    const { data:cab } = await sb.from('certificados').select('id,numero,presupuesto,sector,observacion').eq('numero', numero).maybeSingle();
-    if(!cab){ showToast('No se encontró el certificado anterior','error'); return; }
-    const { data:its } = await sb.from('certificado_items').select('*').eq('certificado_id', cab.id).order('orden');
-    if(!its || !its.length){ showToast('Ese certificado no tiene trabajos','error'); return; }
-
+    let c = (state.list||[]).filter(function(x){ return String(x.numero||'') === String(numero); })[0];
+    if(!c){
+      const { data } = await sb.from('certificados').select('*').eq('numero', numero).maybeSingle();
+      if(data){ c = data; state.list = (state.list||[]).concat([data]); }
+    }
+    if(!c){ showToast('No se encontró el certificado anterior','error'); return; }
+    const { data:its } = await sb.from('certificado_items').select('descripcion,ubicacion').eq('certificado_id', c.id).order('orden');
+    if(!its || !its.length){ showToast('Ese certificado no tiene trabajos','error', numero+' está vacío: cargá los trabajos a mano.'); return; }
+    const fecha = (document.getElementById('edFecha')||{}).value || '';
+    const obs = (document.getElementById('edObs')||{}).value || '';
     const r = await axcDialog({
       tono:'', icono:'↻', titulo:'Continuar desde '+numero,
       subtitulo:'Se traen los mismos trabajos, sin las cantidades',
-      mensaje:'Se van a cargar los <b>'+its.length+' trabajo(s)</b> del certificado anterior con su ubicación y su precio. '+
-              'Las cantidades quedan en blanco para que cargues la medición nueva.',
-      lista: its.slice(0,10).map(x=>'<b>'+escapeHtml(x.descripcion)+'</b>'+(x.ubicacion?(' · 📍 '+escapeHtml(x.ubicacion)):'')),
+      mensaje:'Se cargan los <b>'+its.length+' trabajo(s)</b> de '+escapeHtml(numero)+' para <b>'+escapeHtml(c.contratista||'—')+'</b>'+
+              (c.obra ? ' en <b>'+escapeHtml(c.obra)+'</b>' : '')+(c.sector ? ' · '+escapeHtml(c.sector) : '')+
+              ', con su contrato o trabajo por administración, su precio y su ubicación. Las <b>cantidades quedan en blanco</b> para cargar la medición nueva.',
+      lista: its.slice(0,10).map(function(x){ return '<b>'+escapeHtml(x.descripcion||'')+'</b>'+(x.ubicacion?(' · 📍 '+escapeHtml(x.ubicacion)):''); }),
       ok:'Traer los trabajos', cancelar:'Cancelar'
     });
     if(!r.ok) return;
-
-    // Los presupuestos del anterior se agregan si faltan
-    const pps = String(cab.presupuesto||'').split(',').map(x=>x.trim()).filter(x=>x && x!=='Varios');
-    pps.forEach(p=>{ if(ed.presus.indexOf(p)<0) ed.presus.push(p); });
-    if(!pps.length) ed.libre = true;
-    presuOpciones(); renderChips();
-    await cargarLineas();
-
-    let n = 0;
-    its.forEach(x=>{
-      const k = keyLinea(x.rubro_codigo, x.codigo_insumo, x.descripcion, x.presupuesto);
-      // Si era un trabajo libre, se repone la línea
-      if(!x.rubro_codigo && !ed.lineas.some(l=>keyLinea(l.rubro_codigo,l.codigo_insumo,l.descripcion,l.presupuesto)===k)){
-        ed.lineas.push({ rubro_codigo:'', rubro_desc:'Fuera de presupuesto', sector:'(sin sector)',
-          presupuesto:x.presupuesto||'', obra:x.obra||'', codigo_insumo:'',
-          descripcion:x.descripcion, unidad:x.unidad||'', cant_presup:0, precio_presup:0, libre:true });
-      }
-      ed.med[k] = { cant:'', precio:Number(x.precio_unit)||'', ubicacion:x.ubicacion||'', obs:'' };
-      ed.sel[k] = true;
-      n++;
-    });
-    renderLineas();
-    showToast(n+' trabajo(s) traído(s) de '+numero,'success','Cargá las cantidades nuevas de este período');
+    await abrirEditor(c.id, { copia:true });
+    // Se respeta lo que ya se había escrito en la cabecera del certificado nuevo
+    const fE = document.getElementById('edFecha'); if(fE && fecha) fE.value = fecha;
+    const oE = document.getElementById('edObs'); if(oE && obs) oE.value = obs;
+    document.getElementById('edTitulo').textContent = 'Nuevo certificado · continúa '+numero;
   }catch(e){
     console.error('continuarDesde', e);
     showToast('No se pudo continuar desde ese certificado','error', e.message||'');
