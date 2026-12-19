@@ -766,6 +766,9 @@ tr:last-child td{border-bottom:none}
 .ccta-it{padding:6px 9px;font-size:12.5px;cursor:pointer;border-bottom:1px solid var(--border,#21262d);display:flex;gap:8px}
 .ccta-it:hover{background:var(--bg3)}.ccta-it.on{background:var(--ip-ta-bg);font-weight:700}
 .ccta-it b{min-width:52px;color:var(--ip-ta-tx)}
+.ccta-it.ccta-new{color:var(--ip-ta-tx);font-weight:700;border-top:1px dashed var(--ip-ta-bd)}
+.ccta-newbox{margin-top:10px;padding:10px 12px;border:1px dashed var(--ip-ta-bd);border-radius:10px;background:var(--ip-ta-bg)}
+.ccta-newbox .cod{font-family:Syne,sans-serif;font-weight:800;font-size:15px;color:var(--ip-ta-tx)}
 @media (max-width:520px){.ccta-dlg .g2{grid-template-columns:1fr}.ip-ta-row{flex-direction:column}.ip-ta-new{padding:9px 12px}}
 .ip-lbl{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--text2);font-weight:600;margin-bottom:5px}
 .ip-note{font-size:12px;border-radius:9px;padding:8px 10px;line-height:1.45;border:1px solid}
@@ -1446,7 +1449,7 @@ let CAT_TIMER=null, CAT_ACTIVE_TR=null, EDIT_ID=null, EDIT_ORIG_TOTAL=0, EDIT_TI
 let IS_RESIDENTE=false, MI_RESIDENTE=null, ROL=null, PERMISOS={};
 let USUARIOS_MAP={};   // email -> nombre visible (para mostrar quién acreditó)
 // Versión de la app, en UN solo lugar. Para subir de versión, cambiá solo esta línea.
-const APP_VERSION='Caja Chica v7.60';
+const APP_VERSION='Caja Chica v7.61';
 // ── INTERRUPTOR DE IA ──────────────────────────────────────────────
 // true  = con escaneo IA (toma automática de datos, solo admin en prueba)
 // false = VERSIÓN SIN IA (carga 100% manual). Cambiá esta línea para volver.
@@ -7780,32 +7783,97 @@ async function _ipTARubroNuevo(lineId){
   const ov = _ipDlg('<h3>＋ Agregar rubro a '+_ipE(c)+'</h3><p class="sub">'+_ipE((t.nombre||'')+(t.obra?' · '+t.obra:''))+(tr ? ' · para la línea: '+_ipE((tr.querySelector('input')||{}).value || '') : ' · para todo el comprobante')+'</p>'+
     '<label>Rubro del catálogo *</label><input id="rnQ" placeholder="Buscá por código o nombre (ej. 13.085 o grifería)" autocomplete="off">'+
     '<div class="ccta-list" id="rnList"></div>'+
+    '<div class="ccta-newbox" id="rnNew" hidden><b>＋ Rubro nuevo del catálogo</b>'+   // v7.61
+      '<label>Nombre del rubro *</label><input id="rnNNom" maxlength="160" placeholder="Ej. Fabricación de depósito">'+
+      '<div class="g2"><div><label>Capítulo *</label><select id="rnNCap"><option value="">Cargando…</option></select></div>'+
+      '<div><label>Unidad</label><input id="rnNUn" maxlength="12" placeholder="gl, m2, un…"></div></div>'+
+      '<div style="margin-top:8px;font-size:12px">Código que se le asigna: <span class="cod" id="rnNCod">—</span> <span style="color:var(--text2)">· queda en el catálogo para usarlo en presupuestos, compras y certificados</span></div>'+
+      '<div style="margin-top:6px"><button type="button" class="ip-link" id="rnNVolver">← Volver a buscar en el catálogo</button></div></div>'+
     '<label>Sector</label><select id="rnSec"><option value="">Sin sector</option>'+[...new Set(secs)].map(x => '<option'+(_ipN(x)===_ipN(secIni)?' selected':'')+'>'+_ipE(x)+'</option>').join('')+'</select>'+
     '<div class="nota">El rubro se agrega al trabajo con este comprobante: en Certificación aparece en la bolsa de <b>'+_ipE(c)+'</b> con este gasto imputado. La mano de obra de ese rubro se carga después desde Certificación.</div>'+
     '<div class="err" id="rnErr"></div><div class="btns"><button type="button" id="rnNo">Cancelar</button><button type="button" id="rnSi" class="pri">Usar este rubro</button></div>');
   const $ = q => ov.querySelector(q);
-  let elegido = null;
+  let elegido = null, nuevo = false, caps = null, codigos = null;
   const etiq = () => elegido ? (elegido.codigo + ' · ' + (elegido.nombre||'')) : null;
+  /* v7.61 · Rubro que no está en el catálogo: se crea ahí mismo (capítulo + código siguiente + unidad), igual que en Presupuestos */
+  const capsCargar = async () => {
+    if(caps) return caps;
+    const m = {};
+    try{ const r = await _SB.from('capitulos').select('codigo,nombre').eq('activo', true); (r.data||[]).forEach(x => { const k = String(x.codigo).trim(); m[/^\d$/.test(k) ? '0'+k : k] = x.nombre || ''; }); }catch(e){}
+    cat.forEach(r => { const mm = /^\s*(\d+)\s*(.*)$/.exec(String(r.capitulo||'')); const k = mm ? mm[1].padStart(2,'0') : String(r.codigo).split('.')[0]; if(k && m[k] == null) m[k] = mm ? mm[2] : ''; });
+    caps = Object.keys(m).filter(k => /^\d+$/.test(k) && k !== '99').sort((a,b) => Number(a) - Number(b)).map(k => ({ cod:k, nom:m[k] }));
+    return caps;
+  };
+  const codigosCargar = async (force) => {
+    if(codigos && !force) return codigos;
+    try{ const r = await _SB.from('rubros').select('codigo'); codigos = (r.data||[]).map(x => String(x.codigo||'').trim()); }catch(e){ codigos = cat.map(x => String(x.codigo).trim()); }
+    return codigos;
+  };
+  const sigCodigo = (cap) => { let mx = 0; const re = new RegExp('^' + cap + '\\.(\\d+)$'); (codigos||[]).forEach(cd => { const mm = re.exec(cd); if(mm) mx = Math.max(mx, parseInt(mm[1], 10)); }); return cap + '.' + String(mx + 1).padStart(3, '0'); };
+  const pintarCod = () => { const cap = $('#rnNCap').value; $('#rnNCod').textContent = cap ? sigCodigo(cap) : '—'; };
+  const abrirNuevo = async (nom) => {
+    nuevo = true; elegido = null; $('#rnNew').hidden = false; $('#rnList').hidden = true; $('#rnQ').disabled = true;
+    $('#rnNNom').value = nom ? nom.charAt(0).toUpperCase() + nom.slice(1) : '';
+    $('#rnSi').textContent = 'Crear el rubro y usarlo';
+    const [cs] = await Promise.all([capsCargar(), codigosCargar()]);
+    $('#rnNCap').innerHTML = '<option value="">Elegí el capítulo…</option>' + cs.map(x => '<option value="'+_ipE(x.cod)+'">'+_ipE(x.cod+' · '+(x.nom||''))+'</option>').join('');
+    pintarCod(); setTimeout(() => { try{ $('#rnNCap').focus(); }catch(e){} }, 40);
+  };
+  const cerrarNuevo = () => { nuevo = false; $('#rnNew').hidden = true; $('#rnList').hidden = false; $('#rnQ').disabled = false; $('#rnSi').textContent = 'Usar este rubro'; $('#rnErr').innerHTML = ''; pintar(); };
   const pintar = () => {
     const q = $('#rnQ').value, fijo = elegido && q === etiq();
     const tk = fijo ? [] : _ipN(q).split(/\s+/).filter(Boolean);
     const hit = fijo ? [elegido] : cat.filter(r => { const n = _ipN(r.codigo+' '+(r.nombre||'')+' '+(r.capitulo||'')); return tk.every(x => n.includes(x)); }).slice(0, 80);
     $('#rnList').innerHTML = !cat.length ? '<div class="ccta-it">No se pudo leer el catálogo de rubros. Recargá la página.</div>'
-      : (hit.length ? hit.map(r => '<div class="ccta-it'+(elegido && elegido.codigo === r.codigo ? ' on' : '')+'" data-c="'+_ipE(r.codigo)+'"><b>'+_ipE(r.codigo)+'</b><span>'+_ipE(r.nombre||'')+'</span></div>').join('') : '<div class="ccta-it">Sin resultados. Probá con otra palabra o con el código.</div>');
+      : (hit.length ? hit.map(r => '<div class="ccta-it'+(elegido && elegido.codigo === r.codigo ? ' on' : '')+'" data-c="'+_ipE(r.codigo)+'"><b>'+_ipE(r.codigo)+'</b><span>'+_ipE(r.nombre||'')+'</span></div>').join('') : '<div class="ccta-it">No está en el catálogo.</div>')
+        + ((!fijo && q.trim().length >= 3) ? '<div class="ccta-it ccta-new" data-nuevo="1">＋ Crear «'+_ipE(q.trim())+'» como rubro nuevo</div>' : '');
   };
   const cerrar = () => ov.remove();
   $('#rnQ').addEventListener('input', () => { if(elegido && $('#rnQ').value !== etiq()) elegido = null; pintar(); });
   $('#rnList').addEventListener('click', e => {
+    if(e.target.closest('[data-nuevo]')){ abrirNuevo($('#rnQ').value.trim()); return; }
     const d = e.target.closest('.ccta-it[data-c]'); if(!d) return;
     elegido = cat.find(r => r.codigo === d.dataset.c) || null;
     if(elegido) $('#rnQ').value = etiq();
     pintar();
   });
   $('#rnNo').onclick = cerrar;
+  $('#rnNCap').onchange = pintarCod;
+  $('#rnNVolver').onclick = cerrarNuevo;
   ov.addEventListener('mousedown', e => { if(e.target === ov) cerrar(); });
   pintar(); setTimeout(() => { try{ $('#rnQ').focus(); }catch(e){} }, 60);
-  $('#rnSi').onclick = () => {
-    if(!elegido){ $('#rnErr').innerHTML = '<b>Rubro:</b> buscalo y tocá el que corresponde en la lista.'; return; }
+  const crearRubro = async () => {
+    const nom = String($('#rnNNom').value||'').trim(), cap = $('#rnNCap').value, un = String($('#rnNUn').value||'').trim();
+    if(nom.length < 4){ $('#rnErr').innerHTML = '<b>Nombre:</b> escribí un nombre claro (al menos 4 caracteres): sale así en la liquidación y en los reportes.'; $('#rnNNom').focus(); return null; }
+    if(!cap){ $('#rnErr').innerHTML = '<b>Capítulo:</b> elegí a qué capítulo pertenece (ej. 05 Mampostería, 16 Aberturas…).'; $('#rnNCap').focus(); return null; }
+    const parecido = cat.find(r => _ipN(r.nombre) === _ipN(nom));
+    if(parecido){ $('#rnErr').innerHTML = 'Ya existe <b>'+_ipE(parecido.codigo)+' · '+_ipE(parecido.nombre)+'</b> con ese nombre: volvé a buscar y elegilo.'; return null; }
+    const capObj = (caps||[]).find(x => x.cod === cap) || { cod:cap, nom:'' };
+    const capLabel = (capObj.cod + ' ' + (capObj.nom||'')).trim();
+    let cod = '', r = null;
+    for(let i = 0; i < 3; i++){
+      await codigosCargar(i > 0);
+      cod = sigCodigo(cap);
+      r = await _SB.from('rubros').insert({ codigo:cod, nombre:nom, unidad:un || null, capitulo:capLabel, tiene_receta:false, activo:true, fuente:'manual' });
+      if(!r.error) break;
+      if(!/duplicate|unique|23505/i.test(String(r.error.message||'') + String(r.error.code||''))) break;   // otro usuario tomó el código: se reintenta con el siguiente
+    }
+    if(!r || r.error){ $('#rnErr').innerHTML = 'No se pudo crear el rubro: '+_ipE((r && r.error && r.error.message) || 'sin respuesta'); return null; }
+    try{ await _SB.from('auditoria').insert({ entidad:'rubro', referencia:cod, accion:'crear', detalle:{ capitulo:capLabel, nombre:nom, unidad:un || null, desde:'caja chica', trabajo_admin:c }, usuario:(CURRENT_USER && CURRENT_USER.email) || _ipQuien(), fecha:new Date().toISOString() }); }catch(e){}
+    const nr = { codigo:cod, nombre:nom, capitulo:capLabel };
+    cat.push(nr); if(IMP.rubCat && IMP.rubCat !== cat) IMP.rubCat.push(nr);
+    try{ toast('Rubro '+cod+' creado en el catálogo', 'ok'); }catch(e){}
+    return nr;
+  };
+  $('#rnSi').onclick = async () => {
+    if(nuevo){
+      const b = $('#rnSi'); b.disabled = true; const t0 = b.textContent; b.textContent = 'Creando…';
+      const nr = await crearRubro();
+      b.disabled = false; b.textContent = t0;
+      if(!nr) return;
+      elegido = nr;
+    }
+    if(!elegido){ $('#rnErr').innerHTML = '<b>Rubro:</b> buscalo y tocá el que corresponde en la lista, o creá uno nuevo con «＋ Crear … como rubro nuevo».'; return; }
     const l = { cod:String(elegido.codigo).trim(), nom:elegido.nombre||'', un:'', secs:[], cant:0, sec:$('#rnSec').value||'' };
     if(l.sec) l.secs = [l.sec];
     const ex = (IMP.taLinExtra[c] = IMP.taLinExtra[c] || []);
