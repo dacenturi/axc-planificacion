@@ -1530,7 +1530,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.73 · «Trabajo puntual del presupuesto»: se certifica directo contra un presupuesto aprobado y el contrato puntual se crea, numera y cierra solo al aprobar · v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.75 · bolsa del TA: los materiales de un rubro agregado desde OC o Caja Chica van a una sola fila del rubro · la observación del trabajo puntual se muestra legible en pantalla y PDF · v13.74 · corrige la carga de trabajos por presupuesto (trabajo puntual y certificados viejos) · v13.73 · «Trabajo puntual del presupuesto»: se certifica directo contra un presupuesto aprobado y el contrato puntual se crea, numera y cierra solo al aprobar · v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
   </div>
 </div>
 
@@ -3516,6 +3516,8 @@ async function ctToggle(id){
    Sin tope de monto. Si se supera el saldo del presupuesto, se justifica
    como en cualquier certificado.                                          */
 const PUNT_RE = /^Contrato puntual: (.*?)(?: ¦ ([\s\S]*))?$/;
+/* v13.75 · Cómo se muestra la observación de una línea de trabajo puntual (pantalla, PDF y orden de pago) */
+function obsVista(o){ const m = PUNT_RE.exec(String(o||'')); return m ? [m[2] || '', 'Trabajo puntual: ' + (m[1] || '')].filter(Boolean).join(' · ') : (o || ''); }
 async function puntualPedirMotivo(actual){
   const r = await axcDialog({ tono:'', icono:'📋', titulo:'Trabajo puntual del presupuesto',
     subtitulo:'Se certifica sin contrato previo · el contrato se crea al aprobar',
@@ -5372,8 +5374,19 @@ function taBolsa(items){
     const s = S[sec] = S[sec] || {};
     const c = s[cap.cod] = s[cap.cod] || { cap:cap, rubros:{} };
     // v13.0 · Sin rubro (p. ej. contrato sin presupuesto): una fila por trabajo, no todo junto en 99.000
-    const rk = it._cc ? 'CC|'+norm(it.descripcion||'') : it._oc ? 'MAT|'+norm(it.descripcion||'') : (it.rubro_codigo ? cod : cod+'|'+norm(it.descripcion||''));
-    const r = c.rubros[rk] = c.rubros[rk] || { cod: sinRubro ? '—' : cod, nom:(it.rubro_codigo ? (it.rubro_desc || it.descripcion) : it.descripcion) || '', un:it.unidad||'', cant:0, mo:0, mat:0, n:0, docs:{} };
+    /* v13.75 · Compra o caja chica con un rubro que el trabajo todavía no tiene en certificados (p. ej. un rubro
+       agregado desde el catálogo en la OC o en Caja Chica): todos sus materiales van a UNA fila de ese rubro,
+       con el nombre del catálogo, sin sumar cantidad. Antes quedaba una fila por material con el mismo código. */
+    const matRub = (it._oc || it._cc) && it.rubro_codigo && taEsCodigo(it.rubro_codigo);
+    const rk = matRub ? cod : it._cc ? 'CC|'+norm(it.descripcion||'') : it._oc ? 'MAT|'+norm(it.descripcion||'') : (it.rubro_codigo ? cod : cod+'|'+norm(it.descripcion||''));
+    const nomCat = matRub ? (((CAT.rubros||[]).filter(function(x){ return String(x.codigo).trim() === String(cod).trim(); })[0]||{}).nombre || '') : '';
+    const r = c.rubros[rk] = c.rubros[rk] || { cod: sinRubro ? '—' : cod, nom:(matRub ? (nomCat || it.rubro_desc || ('Rubro '+cod)) : (it.rubro_codigo ? (it.rubro_desc || it.descripcion) : it.descripcion)) || '', un:matRub ? '' : (it.unidad||''), cant:0, mo:0, mat:0, n:0, docs:{} };
+    if(matRub){
+      r.mat += Number(it.subtotal)||0; r.n++;
+      (r.mats = r.mats || []).push({ desc:it.descripcion||'', cant:Number(it.cantidad)||0, un:it.unidad||'', sub:Number(it.subtotal)||0, doc:(it._cert||{}).numero||'' });
+      if(it._cert && it._cert.numero) r.docs[it._cert.numero + (it._cc ? ' · caja chica' : ' · compra')] = 1;
+      return;
+    }
     r.cant += Number(it.cantidad)||0; if(taEsMat(it)) r.mat += Number(it.subtotal)||0; else r.mo += Number(it.subtotal)||0; r.n++;
     if(it._cert && it._cert.numero) r.docs[it._cert.numero + (it.contrato_item_id ? ' · contrato' : (it._oc ? ' · compra' : (it._cc ? ' · caja chica' : (it._rd ? ' · carga directa' : ''))))] = 1;
   });
@@ -6409,6 +6422,8 @@ async function cargarLineas(){
     // los de la lista de sectores de esas obras
     const obrasAct = obrasDePresus();
     const sug = [];
+    const secs = [];   // v13.74 · faltaba: rompía la carga por presupuesto («secs is not defined»)
+    ed.lineas.forEach(l=>{ const v = String(l.sector||'').trim(); if(v && secs.indexOf(v) < 0) secs.push(v); });
     secs.forEach(s=>{ if(s && s!=='(sin sector)' && sug.indexOf(s)<0) sug.push(s); });
     (state.listas.sectores||[]).forEach(s=>{
       const v = String(s.valor||'').trim();
@@ -12328,7 +12343,7 @@ async function abrirDetalle(id){
               const tit = String(x.detalle||'').trim() || x.descripcion || '';
               return norm(nr) === norm(tit) ? '' : ' · '+escapeHtml(nr); })():'trabajo libre')+'</div>'+
             (x.ubicacion?'<div class="det-obs">📍 '+escapeHtml(x.ubicacion)+'</div>':'')+
-            (x.observacion?'<div class="det-obs">'+escapeHtml(x.observacion)+'</div>':'')+
+            (x.observacion?'<div class="det-obs">'+escapeHtml(obsVista(x.observacion))+'</div>':'')+
             (fs?'<div class="det-fotos">'+fs+'</div>':'')+
           '</td>'+
           (verObra ? '<td>'+escapeHtml(obraL)+'</td>' : '')+
@@ -14865,7 +14880,7 @@ function ptLlenarLineas(its, opt){
     if(it.ubicacion) m.ubicacion = it.ubicacion;
     m.est = ptEstadoDe(it.restricciones);   // v13.37
     m.dias = (it.fecha_prop && ptDiasDe(it) > 0) ? ptDiasDe(it) : '';
-    if(it.observacion && !opt.sinObs) m.obs = it.observacion;
+    if(it.observacion && !opt.sinObs) m.obs = obsVista(it.observacion);
     n++;
   });
   if(falta) showToast(falta+' trabajo(s) del plan ya no están en el contrato','info','No se trajeron');
@@ -15458,7 +15473,7 @@ async function ptPDF(p, its, adj, op){
     porSec[s].forEach(function(it){
       n++; total += Number(it.subtotal)||0;
       const desc = pdfSafe((it.rubro_codigo ? it.rubro_codigo+'  ' : '') + (String(it.detalle||'').trim() || it.descripcion || ''));
-      const extra = [it.ubicacion, it.observacion].filter(Boolean).map(pdfSafe).join('  ·  ');
+      const extra = [it.ubicacion, obsVista(it.observacion)].filter(Boolean).map(pdfSafe).join('  ·  ');
       const row = [String(n), { content: desc + (extra ? '\n' + extra : ''), styles:{ fontStyle:'normal' } }, pdfSafe(it.unidad||'-'), qty(it.cantidad), pdfSafe(ptProgTxt(it.fecha_prop ? String(it.fecha_prop).slice(0,10) : '', ptDiasDe(it)).replace('→','a').replace('—','-'))];
       if(op.precios) row.push(gsPdf(it.precio_unit), gsPdf(it.subtotal)); else row.push('');
       body.push(row);
