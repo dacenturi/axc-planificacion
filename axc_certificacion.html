@@ -1570,7 +1570,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.79 · Liquidación de TA: formato «Planilla de costos» (una fila por comprobante, agrupada por trabajo o por contratista/proveedor) · v13.78 · las líneas con etapas definidas en el contrato se abren por etapas solas en el certificado nuevo · v13.77 · Trabajos por administración se abre en pantalla completa por defecto (lista y detalle) · v13.76 · ventana del trabajo por administración en pantalla completa y detalle desplegable de cada línea (compras, caja chica, certificados y cargas directas) · v13.75 · bolsa del TA: los materiales de un rubro agregado desde OC o Caja Chica van a una sola fila del rubro · la observación del trabajo puntual se muestra legible en pantalla y PDF · v13.74 · corrige la carga de trabajos por presupuesto (trabajo puntual y certificados viejos) · v13.73 · «Trabajo puntual del presupuesto»: se certifica directo contra un presupuesto aprobado y el contrato puntual se crea, numera y cierra solo al aprobar · v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.80 · anexo fotográfico y de documentos: hojas con la orientación correcta, títulos largos en varios renglones y fotos que nunca se cortan al pie · v13.79 · Liquidación de TA: formato «Planilla de costos» (una fila por comprobante, agrupada por trabajo o por contratista/proveedor) · v13.78 · las líneas con etapas definidas en el contrato se abren por etapas solas en el certificado nuevo · v13.77 · Trabajos por administración se abre en pantalla completa por defecto (lista y detalle) · v13.76 · ventana del trabajo por administración en pantalla completa y detalle desplegable de cada línea (compras, caja chica, certificados y cargas directas) · v13.75 · bolsa del TA: los materiales de un rubro agregado desde OC o Caja Chica van a una sola fila del rubro · la observación del trabajo puntual se muestra legible en pantalla y PDF · v13.74 · corrige la carga de trabajos por presupuesto (trabajo puntual y certificados viejos) · v13.73 · «Trabajo puntual del presupuesto»: se certifica directo contra un presupuesto aprobado y el contrato puntual se crea, numera y cierra solo al aprobar · v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
   </div>
 </div>
 
@@ -13689,13 +13689,17 @@ async function anexoAdjuntos(doc, c, W, H, M){
   /* Cada hoja del anexo arranca con su propia franja, con el nombre del
      documento y la página: no queda ninguna hoja de portada en blanco. */
   const hoja = (sub) => {
-    doc.addPage();
+    const d = anxHoja(doc, W, H); W = d.W; H = d.H;   // v13.80 · medidas de la hoja nueva
     doc.setFillColor(31,56,100); doc.rect(0,0,W,15,'F');
     doc.setTextColor(255,255,255).setFont('helvetica','bold').setFontSize(10.5);
     doc.text('ANEXO DE DOCUMENTOS  ·  '+pdfSafe(c.numero||''), M, 10);
     if(sub){
       doc.setFont('helvetica','normal').setFontSize(8.5);
-      doc.text(pdfSafe(sub), W-M, 10, {align:'right'});
+      const ant = doc.getTextWidth('ANEXO DE DOCUMENTOS  ·  '+pdfSafe(c.numero||'')) * 10.5 / 8.5;
+      const lib = Math.max(30, W - M*2 - ant - 8);
+      let st = pdfSafe(sub); while(st.length > 4 && doc.getTextWidth(st) > lib) st = st.slice(0, -2);
+      if(st !== pdfSafe(sub)) st = st.replace(/\s*\S?$/, '') + '...';
+      doc.text(st, W-M, 10, {align:'right'});   // v13.80 · el nombre largo no se monta sobre el título
     }
     return 21;   // primera línea útil
   };
@@ -13740,7 +13744,9 @@ async function anexoAdjuntos(doc, c, W, H, M){
     doc.setFont('helvetica','normal').setFontSize(9).setTextColor(26,34,54);
     otros.forEach(a=>{
       if(y > H - 16){ y = hoja('documentos para abrir desde el sistema'); }
-      doc.text('-  '+pdfSafe(a.nombre||''), M+2, y); y += 5.4;
+      const ln = doc.splitTextToSize('-  '+pdfSafe(a.nombre||''), W - M*2 - 2);   // v13.80 · nombres largos en renglones
+      if(y + ln.length*4.6 > H - 14){ y = hoja('documentos para abrir desde el sistema'); doc.setFont('helvetica','normal').setFontSize(9).setTextColor(26,34,54); }
+      doc.text(ln, M+2, y); y += ln.length*4.6 + 0.8;
     });
   }
   if(fallidas) showToast(fallidas+' adjunto(s) no se pudieron imprimir','info','Quedan listados por su nombre.');
@@ -14650,38 +14656,60 @@ function dimsBase(doc){
   doc.setPage(act);
   return { W:W, H:H };
 }
+/* v13.80 · Hoja nueva de anexo con la orientación de la hoja base del documento, y medidas leídas
+   de la hoja recién creada (antes se usaban las de otra hoja: la franja quedaba corta y las fotos
+   y el texto se cortaban al borde). */
+function anxHoja(doc, W, H){
+  doc.addPage('a4', W > H ? 'l' : 'p');
+  return { W:doc.internal.pageSize.getWidth(), H:doc.internal.pageSize.getHeight() };
+}
+function anxFranjaFotos(doc, c, W, M, sigue){
+  doc.setFillColor(31,56,100); doc.rect(0,0,W,16,'F');
+  doc.setFillColor(201,162,39); doc.rect(0,16,W,0.9,'F');
+  doc.setTextColor(255,255,255).setFont('helvetica','bold').setFontSize(11.5);
+  doc.text('ANEXO FOTOGRAFICO  ·  '+pdfSafe(c.numero||''), M, 10.5);
+  doc.setFont('helvetica','normal').setFontSize(8.2);
+  const sub = [pdfSafe(c.obra||''), sigue ? '(continuacion)' : ''].filter(Boolean).join('  ·  ');
+  if(sub) doc.text(sub, W-M, 10.5, { align:'right' });
+  return 26;
+}
 async function anexoFotos(doc, c, its, W, H, M){
   if(dtFotos.length){
     let fallidas = 0;
     const porItemF = {};
     dtFotos.forEach(f=>{ (porItemF[f.item_id] = porItemF[f.item_id]||[]).push(f); });
-    doc.addPage();
-    doc.setFillColor(31,56,100); doc.rect(0,0,W,18,'F');
-    doc.setTextColor(255,255,255).setFont('helvetica','bold').setFontSize(12);
-    doc.text('ANEXO FOTOGRAFICO  ·  '+pdfSafe(c.numero||''), M, 12);
-    let fy = 28;
+    let d = anxHoja(doc, W, H); W = d.W; H = d.H;
+    let fy = anxFranjaFotos(doc, c, W, M, false);
+    const nueva = function(){ d = anxHoja(doc, W, H); W = d.W; H = d.H; fy = anxFranjaFotos(doc, c, W, M, true); };
     for(const it of (its||[])){
       const fs = porItemF[it.id] || [];
       if(!fs.length) continue;
-      if(fy + Math.min(anxTamFotos(W, H, M).h, H-70) + 6 > H-12){ doc.addPage(); fy = 20; }   // v13.32 · el título va con su primera foto
-      doc.setTextColor(31,56,100).setFont('helvetica','bold').setFontSize(9.5);
-      doc.text(pdfSafe(it.descripcion) + (it.ubicacion?('  ·  '+pdfSafe(it.ubicacion)):''), M, fy);
-      fy += 4;
-      let fx = M;
       const _tm = anxTamFotos(W, H, M), anc = _tm.w, alt = _tm.h;   // v13.32 · tamaño elegido
+      // v13.80 · el título del rubro se parte en renglones dentro del margen y va siempre con su primera foto
+      doc.setFont('helvetica','bold').setFontSize(9.5);
+      const tit = doc.splitTextToSize(pdfSafe(it.descripcion) + (it.ubicacion?('  ·  '+pdfSafe(it.ubicacion)):'') + (it.sector?('  ·  '+pdfSafe(it.sector)):''), W - M*2);
+      const altTit = tit.length * 4.3 + 2;
+      if(fy + altTit + alt > H - 14) nueva();
+      doc.setTextColor(31,56,100).setFont('helvetica','bold').setFontSize(9.5);
+      doc.text(tit, M, fy);
+      fy += altTit;
+      let fx = M;
       for(const f of fs){
         try{
           const dataUrl = await urlADataURL(f._url);
-          if(fx + anc > W - M){ fx = M; fy += alt + 5; }
-          if(fy + alt > H - 12){ doc.addPage(); fy = 20; fx = M; }
-          { const _p = doc.getImageProperties(dataUrl); let _w = anc, _h = _p.height*(anc/_p.width); if(_h > alt){ _h = alt; _w = _p.width*(alt/_p.height); } doc.addImage(dataUrl, 'JPEG', fx + (anc-_w)/2, fy + (alt-_h)/2, _w, _h); }   // sin deformar
+          if(fx + anc > W - M + 0.5){ fx = M; fy += alt + 5; }
+          if(fy + alt > H - 14){ nueva(); fx = M; }
+          { const _p = doc.getImageProperties(dataUrl); let _w = anc, _h = _p.height*(anc/_p.width); if(_h > alt){ _h = alt; _w = _p.width*(alt/_p.height); }
+            const _x = fx + (anc-_w)/2, _y = fy + (alt-_h)/2;
+            doc.addImage(dataUrl, 'JPEG', _x, _y, _w, _h);   // sin deformar
+            doc.setDrawColor(214,220,230).setLineWidth(.25); doc.rect(_x, _y, _w, _h); }   // v13.80 · borde fino
           fx += anc + 5;
         }catch(e){
           console.warn('foto pdf', e);
           fallidas++;
         }
       }
-      fy += alt + 10;
+      fy += alt + 9;
     }
     if(fallidas) showToast(fallidas+' foto(s) no se pudieron incluir','info','Revisá la conexión y volvé a generar el PDF.');
   }
