@@ -1591,7 +1591,7 @@ html[data-theme="alto-contraste"]{
       </div>
       <button type="submit" class="btn-primary" id="btnLogin"><span>Ingresar</span></button>
     </form>
-    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.85 · órdenes por pagar y registro de pagoss, sin préstamos · v13.83 · los documentos de la orden se descargan por separado en una carpeta .zip · v13.82 · anticipos en la orden de pago: se entregan con o sin certificado, se descuenta el monto que se elija y queda el registro con saldo por contratista · v13.81 · anexo fotográfico rediseñado: ficha por trabajo, fotos en celdas iguales y numeradas, pie con Conexdata y número de hoja · v13.80 · anexo fotográfico y de documentos: hojas con la orientación correcta, títulos largos en varios renglones y fotos que nunca se cortan al pie · v13.79 · Liquidación de TA: formato «Planilla de costos» (una fila por comprobante, agrupada por trabajo o por contratista/proveedor) · v13.78 · las líneas con etapas definidas en el contrato se abren por etapas solas en el certificado nuevo · v13.77 · Trabajos por administración se abre en pantalla completa por defecto (lista y detalle) · v13.76 · ventana del trabajo por administración en pantalla completa y detalle desplegable de cada línea (compras, caja chica, certificados y cargas directas) · v13.75 · bolsa del TA: los materiales de un rubro agregado desde OC o Caja Chica van a una sola fila del rubro · la observación del trabajo puntual se muestra legible en pantalla y PDF · v13.74 · corrige la carga de trabajos por presupuesto (trabajo puntual y certificados viejos) · v13.73 · «Trabajo puntual del presupuesto»: se certifica directo contra un presupuesto aprobado y el contrato puntual se crea, numera y cierra solo al aprobar · v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
+    <p style="margin-top:18px;font-size:12px;color:var(--text-muted);text-align:center">Conexdata · AXC Certificación v13.86 · reporte de anticipos y registro de pagoss, sin préstamos · v13.83 · los documentos de la orden se descargan por separado en una carpeta .zip · v13.82 · anticipos en la orden de pago: se entregan con o sin certificado, se descuenta el monto que se elija y queda el registro con saldo por contratista · v13.81 · anexo fotográfico rediseñado: ficha por trabajo, fotos en celdas iguales y numeradas, pie con Conexdata y número de hoja · v13.80 · anexo fotográfico y de documentos: hojas con la orientación correcta, títulos largos en varios renglones y fotos que nunca se cortan al pie · v13.79 · Liquidación de TA: formato «Planilla de costos» (una fila por comprobante, agrupada por trabajo o por contratista/proveedor) · v13.78 · las líneas con etapas definidas en el contrato se abren por etapas solas en el certificado nuevo · v13.77 · Trabajos por administración se abre en pantalla completa por defecto (lista y detalle) · v13.76 · ventana del trabajo por administración en pantalla completa y detalle desplegable de cada línea (compras, caja chica, certificados y cargas directas) · v13.75 · bolsa del TA: los materiales de un rubro agregado desde OC o Caja Chica van a una sola fila del rubro · la observación del trabajo puntual se muestra legible en pantalla y PDF · v13.74 · corrige la carga de trabajos por presupuesto (trabajo puntual y certificados viejos) · v13.73 · «Trabajo puntual del presupuesto»: se certifica directo contra un presupuesto aprobado y el contrato puntual se crea, numera y cierra solo al aprobar · v13.72 · «Continuar desde este» trae los trabajos del último certificado (contrato, sin contrato o por administración) con la medición en blanco · v13.71 · liquidación al cliente por presupuesto y de trabajos por administración (coeficiente general y por rubro o línea del TA cargado desde la liquidación, varios TA de una obra en un solo documento: precio con coeficiente o costo + administración, materiales y gastos prorrateados, resumidos o detallados), conformidad, factura y anulación, PDF con secciones a elección</p>
   </div>
 </div>
 
@@ -1862,6 +1862,7 @@ html[data-theme="alto-contraste"]{
       <div class="tools">
         <input type="text" id="ctBuscar" placeholder="Buscar contratista…">
         <button type="button" class="btn-nav" id="ctNuevo">💵 Entregar anticipo</button>
+        <button type="button" class="btn-g" id="ctReporte" title="Qué contratistas tienen anticipos sin descontar, cuántos y por cuánto">📄 Reporte de anticipos</button>
       </div>
       <div id="ctLista"><div class="vacio">Cargando…</div></div>
     </div>
@@ -10137,6 +10138,127 @@ async function abrirCuenta(){
   renderCuenta();
 }
 
+/* ═══ v13.86 · REPORTE DE ANTICIPOS ═══════════════════════════════════
+   Sale de la cuenta corriente, igual que la pantalla: los totales coinciden siempre.
+   Un descuento no dice a qué entrega corresponde, así que se aplica a la más antigua primero:
+   con eso se sabe cuántos anticipos siguen abiertos y desde cuándo. */
+function antDatos(){
+  const G = {}, hoy = new Date(hoyISO()+'T00:00:00');
+  (CTA.mov||[]).forEach(function(m){ if(!m.contratista) return; const k = cpNorm(m.contratista); (G[k] = G[k] || { c:String(m.contratista).trim(), m:[] }).m.push(m); });
+  const L = Object.keys(G).map(function(k){
+    const ms = G[k].m.slice().sort(function(a,b){ return String(a.fecha||'').localeCompare(String(b.fecha||'')) || (Number(a.id)||0) - (Number(b.id)||0); });
+    const ent = ms.filter(function(m){ return m.movimiento === 'otorgado'; }), des = ms.filter(function(m){ return m.movimiento !== 'otorgado'; });
+    const sum = function(x){ return x.reduce(function(a,m){ return a + (Number(m.monto)||0); }, 0); };
+    let q = sum(des);
+    const E = ent.map(function(m){
+      const v = Number(m.monto)||0, d = Math.min(v, Math.max(0, q)); q -= d;
+      const f = String(m.fecha||'').slice(0,10);
+      return { fecha:f, orden:m.orden_pago||'', obra:m.obra||'', concepto:m.concepto||'', monto:v, desc:d, pend:Math.round(v - d), adj:CTA.adj[m.id]||0,
+        dias:f ? Math.max(0, Math.floor((hoy - new Date(f+'T00:00:00'))/86400000)) : null };
+    });
+    const ab = E.filter(function(x){ return x.pend > 0; }), o = sum(ent), d = sum(des);
+    return { c:G[k].c, ent:o, desc:d, pend:Math.round(o - d), entregas:E, abiertas:ab, dias:ab.length ? ab[0].dias : null, desde:ab.length ? ab[0].fecha : '',
+      ult:des.length ? String(des[des.length-1].fecha||'').slice(0,10) : '', movs:ctaConSaldo(ms).reverse(),
+      obras:Array.from(new Set(ab.map(function(x){ return x.obra; }).filter(Boolean))).join(', ') };
+  }).sort(function(a,b){ return b.pend - a.pend || a.c.localeCompare(b.c,'es'); });
+  const t = function(f){ return L.reduce(function(a,x){ return a + f(x); }, 0); };
+  return { L:L, ent:t(function(x){ return x.ent; }), desc:t(function(x){ return x.desc; }), pend:t(function(x){ return Math.max(0, x.pend); }), abiertos:t(function(x){ return x.abiertas.length; }),
+    deudores:L.filter(function(x){ return x.pend > 0; }).length, neg:L.filter(function(x){ return x.pend < 0; }) };
+}
+let _xlsCarga = null;
+function xlsListo(){
+  if(window.XLSX) return Promise.resolve(true);
+  if(!_xlsCarga) _xlsCarga = new Promise(function(ok){
+    const e = document.createElement('script'); e.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    e.onload = function(){ ok(!!window.XLSX); }; e.onerror = function(){ _xlsCarga = null; ok(false); }; document.head.appendChild(e);
+  });
+  return _xlsCarga;
+}
+document.getElementById('ctReporte').onclick = async function(){
+  if(!(await ctaCargar())){ showToast('No se pudo leer la cuenta de contratistas','error','Probá de nuevo'); return; }
+  renderCuenta();
+  const D = antDatos();
+  if(!D.L.length){ showToast('No hay anticipos registrados','info'); return; }
+  const op = function(n, v, t, d, on){ return '<label class="op-doc"><input type="radio" name="'+n+'" value="'+v+'"'+(on ? ' checked' : '')+'><span><b>'+t+'</b><small>'+d+'</small></span></label>'; };
+  const r = await axcDialog({ tono:'', icono:'📄', titulo:'Reporte de anticipos', subtitulo:D.deudores+' contratista(s) con saldo · '+D.abiertos+' anticipo(s) pendiente(s) · '+gs(D.pend),
+    html:'<div class="op-sep">Qué contratistas incluir</div>'+op('raQ','pend','Solo con saldo pendiente','Los que todavía tienen anticipos por descontar.', D.deudores > 0)+op('raQ','todos','Todos','También los que ya devolvieron todo su anticipo.', !D.deudores)+
+      '<div class="op-sep">Detalle</div><label class="op-doc"><input type="checkbox" id="raM"><span><b>Agregar todos los movimientos</b><small>Cada entrega y cada descuento, con su orden de pago y el saldo que quedó.</small></span></label>'+
+      '<div class="op-sep">Formato</div>'+op('raF','pdf','PDF','Para imprimir o enviar.', true)+op('raF','xls','Excel','Para filtrar y hacer cuentas.', false),
+    ok:'📥 Descargar', cancelar:'Cancelar' });
+  if(!r.ok) return;
+  const val = function(n){ return (r.box.querySelector('input[name='+n+']:checked')||{}).value; };
+  const o = { todos:val('raQ') === 'todos', movs:r.box.querySelector('#raM').checked };
+  const L = D.L.filter(function(x){ return o.todos || x.pend !== 0; });
+  if(!L.length){ showToast('No hay anticipos pendientes','success','Elegí «Todos» para ver los que ya se descontaron'); return; }
+  try{ if(val('raF') === 'xls') await antExcel(D, L, o); else antPDF(D, L, o); }
+  catch(e){ console.error('reporte de anticipos', e); showToast('No se pudo armar el reporte','error', e.message||''); }
+};
+function antMovTxt(m){ return m.movimiento === 'otorgado' ? 'Entregado' : (m.movimiento === 'correccion' ? 'Corrección' : 'Descontado'); }
+function antPDF(D, L, o){
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ unit:'mm', format:'a4', orientation:'landscape' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 10, NAVY = [31,56,100], GOLD = [200,160,40];
+  const s = function(x){ return pdfSafe(x == null ? '' : String(x).replace(/\s*·\s*/g, ' - ')); }, v = function(x){ return Math.round(x) ? gsPdf(x) : '-'; };
+  try{ doc.addImage(AXC_LOGO_DATA_URL, 'PNG', M, 8, 34, 11.8); }catch(e){}
+  doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.setTextColor.apply(doc, NAVY); doc.text('REPORTE DE ANTICIPOS A CONTRATISTAS', W-M, 13, { align:'right' });
+  doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90,90,90);
+  doc.text((o.todos ? 'Todos los contratistas con anticipos' : 'Contratistas con saldo pendiente')+'  ·  Al '+fmtFecha(hoyISO())+'  ·  Montos en guaranies', W-M, 19, { align:'right' });
+  doc.setDrawColor.apply(doc, GOLD); doc.setLineWidth(0.6); doc.line(M, 23, W-M, 23);
+  const K = [['Contratistas con saldo', String(D.deudores)], ['Anticipos pendientes', String(D.abiertos)], ['Entregado', gsPdf(L.reduce(function(a,x){ return a + x.ent; }, 0))], ['Descontado', gsPdf(L.reduce(function(a,x){ return a + x.desc; }, 0))], ['PENDIENTE DE DESCONTAR', gsPdf(D.pend)]];
+  const kw = (W - 2*M - 4*4)/5;
+  K.forEach(function(k, i){ const x = M + i*(kw+4), u = i === 4;
+    doc.setFillColor.apply(doc, u ? NAVY : [243,246,251]); doc.roundedRect(x, 27, kw, 16, 1.5, 1.5, 'F');
+    doc.setFont('helvetica','normal'); doc.setFontSize(7.4); doc.setTextColor.apply(doc, u ? [255,255,255] : [90,90,90]); doc.text(k[0], x+3, 32.5);
+    doc.setFont('helvetica','bold'); doc.setFontSize(13); doc.setTextColor.apply(doc, u ? [255,255,255] : NAVY); doc.text(k[1], x+3, 39.5); });
+  let y = 50;
+  const tit = function(t, sub){ if(y > H - 40){ doc.addPage(); y = 16; } doc.setFont('helvetica','bold'); doc.setFontSize(10.5); doc.setTextColor.apply(doc, NAVY); doc.text(t, M, y);
+    if(sub){ doc.setFont('helvetica','normal'); doc.setFontSize(7.6); doc.setTextColor(110,110,110); doc.text(sub, M, y+4); y += 4; } y += 2.5; };
+  const tabla = function(head, body, cs, foot, marca){ doc.autoTable({ startY:y, margin:{ left:M, right:M, top:14, bottom:14 }, theme:'grid', head:[head], body:body, foot:foot ? [foot] : undefined, showFoot:'lastPage', rowPageBreak:'avoid',
+      styles:{ fontSize:8, cellPadding:1.5, lineColor:[225,229,236], lineWidth:0.15, textColor:[30,30,30], overflow:'linebreak', valign:'middle' }, headStyles:{ fillColor:NAVY, textColor:255, fontStyle:'bold' }, footStyles:{ fillColor:[234,240,248], textColor:NAVY, fontStyle:'bold' }, columnStyles:cs,
+      didParseCell:function(d){ const c = cs[d.column.index]; if(d.section !== 'body' && c && c.halign) d.cell.styles.halign = c.halign; if(marca && d.section === 'body') marca(d); } });
+    y = doc.lastAutoTable.finalY + 9; };
+  const R = function(w, b){ return { cellWidth:w, halign:'right', fontStyle:b ? 'bold' : 'normal' }; };
+  const tt = function(f){ return L.reduce(function(a,x){ return a + f(x); }, 0); };
+  tit('Resumen por contratista', 'De mayor a menor saldo pendiente.');
+  tabla(['Contratista','Obra de los anticipos pendientes','Anticipos pend.','Entregado','Descontado','% desc.','Pendiente','Mas antiguo','Ultimo desc.'],
+    L.map(function(x){ return [s(x.c), s(x.obras||'-'), String(x.abiertas.length), v(x.ent), v(x.desc), x.ent > 0 ? Math.round(x.desc/x.ent*100)+' %' : '-', x.pend < 0 ? 'revisar' : v(x.pend), x.desde ? fmtFecha(x.desde)+'\n('+x.dias+' dias)' : '-', x.ult ? fmtFecha(x.ult) : 'sin descuentos']; }),
+    { 0:{ cellWidth:52, fontStyle:'bold' }, 2:R(22), 3:R(27), 4:R(27), 5:R(17), 6:R(29, true), 7:R(25), 8:R(26) },
+    ['TOTAL','', String(tt(function(x){ return x.abiertas.length; })), v(tt(function(x){ return x.ent; })), v(tt(function(x){ return x.desc; })), '', v(tt(function(x){ return Math.max(0, x.pend); })), '', '']);
+  const AB = []; L.forEach(function(x){ x.abiertas.forEach(function(e){ AB.push([s(x.c), fmtFecha(e.fecha), s(e.orden||'sin orden'), s(e.obra||'-'), s(e.concepto||'-'), v(e.monto), v(e.desc), v(e.pend), e.dias == null ? '-' : String(e.dias), e.adj ? 'Si ('+e.adj+')' : 'No']); }); });
+  if(AB.length){ tit('Anticipos pendientes, uno por uno', 'Los descuentos se aplican primero a la entrega mas antigua de cada contratista.');
+    tabla(['Contratista','Entregado el','Orden','Obra','Concepto','Monto','Descontado','Pendiente','Dias','Comprobante'], AB, { 0:{ cellWidth:42, fontStyle:'bold' }, 1:{ cellWidth:21 }, 2:{ cellWidth:26 }, 3:{ cellWidth:36 }, 5:R(25), 6:R(25), 7:R(25, true), 8:R(12), 9:{ cellWidth:23 } }); }
+  const NG = L.filter(function(x){ return x.pend < 0; });
+  if(NG.length){ tit('Para revisar', 'Se les desconto mas de lo que figura entregado: falta registrar una entrega o hay un descuento de mas. No se resta del total pendiente.');
+    tabla(['Contratista','Entregado','Descontado','Diferencia'], NG.map(function(x){ return [s(x.c), v(x.ent), v(x.desc), gsPdf(-x.pend)]; }), { 1:R(35), 2:R(35), 3:R(35, true) }); }
+  if(o.movs){ tit('Todos los movimientos', 'Del mas antiguo al mas nuevo, con el saldo despues de cada uno.');
+    const B = []; L.forEach(function(x){ B.push([{ content:s(x.c)+'  -  pendiente '+(x.pend < 0 ? '- ' : '')+gsPdf(Math.abs(x.pend)), colSpan:7, styles:{ fillColor:[243,246,251], textColor:NAVY, fontStyle:'bold' } }]);
+      x.movs.forEach(function(m){ const e = m.movimiento === 'otorgado'; B.push([fmtFecha(m.fecha), s(antMovTxt(m)), s(m.orden_pago||'-'), s(m.obra||'-'), s([m.concepto, m.observacion].filter(Boolean).join(' - ')||'-'), (e ? '' : '- ')+gsPdf(m.monto), (m._saldo < 0 ? '- ' : '')+gsPdf(Math.abs(m._saldo))]); }); });
+    tabla(['Fecha','Movimiento','Orden','Obra','Concepto','Monto','Saldo'], B, { 0:{ cellWidth:22 }, 1:{ cellWidth:25 }, 2:{ cellWidth:27 }, 3:{ cellWidth:45 }, 5:R(30), 6:R(30, true) }); }
+  const n = doc.internal.getNumberOfPages();
+  for(let p = 1; p <= n; p++){ doc.setPage(p); try{ doc.addImage(CX_LOGO, 'PNG', M, H - 8.6, 3.4, 3.5); }catch(e){}
+    doc.setFont('helvetica','normal'); doc.setFontSize(6.8); doc.setTextColor(150,150,150);
+    doc.text('Resumen elaborado por Conexdata  ·  AXC Constructora  ·  reporte de anticipos', M + 4.6, H - 6); doc.text('Pagina '+p+' de '+n, W - M, H - 6, { align:'right' }); }
+  doc.save('Anticipos_contratistas_'+hoyISO()+'.pdf');
+}
+async function antExcel(D, L, o){
+  if(!(await xlsListo())) throw new Error('No se pudo cargar el generador de Excel. Revisá la conexión o elegí PDF.');
+  const wb = XLSX.utils.book_new(), F = function(f){ return f ? new Date(f+'T12:00:00') : ''; };
+  const hoja = function(nom, filas, anchos, num, fec, filtro){
+    const ws = XLSX.utils.aoa_to_sheet(filas, { cellDates:true }); ws['!cols'] = anchos.map(function(w){ return { wch:w }; });
+    Object.keys(ws).forEach(function(k){ if(k[0] === '!') return; const c = XLSX.utils.decode_cell(k); if(ws[k].t === 'n' && num.indexOf(c.c) >= 0) ws[k].z = '#,##0'; if(ws[k].t === 'd' || (fec.indexOf(c.c) >= 0 && ws[k].t === 'n')) ws[k].z = 'dd/mm/yyyy'; });
+    if(filtro) ws['!autofilter'] = { ref:XLSX.utils.encode_range({ s:{ r:filtro-1, c:0 }, e:{ r:filas.length-1, c:filas[filtro-1].length-1 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, nom); };
+  hoja('Resumen', [['Reporte de anticipos a contratistas · AXC Constructora'], ['Al '+fmtFecha(hoyISO())+' · montos en guaraníes · '+(o.todos ? 'todos los contratistas' : 'solo con saldo pendiente')], [],
+    ['Contratista','Obra de los pendientes','Anticipos pendientes','Entregado','Descontado','Pendiente','Más antiguo','Días','Último descuento']]
+    .concat(L.map(function(x){ return [x.c, x.obras, x.abiertas.length, x.ent, x.desc, x.pend, F(x.desde), x.dias == null ? '' : x.dias, F(x.ult)]; }), [[], ['Resumen elaborado por Conexdata']]), [34,34,20,16,16,16,14,8,18], [3,4,5], [6,8]);
+  const A = [['Contratista','Entregado el','Orden','Obra','Concepto','Monto','Descontado','Pendiente','Días','Comprobantes']];
+  L.forEach(function(x){ x.abiertas.forEach(function(e){ A.push([x.c, F(e.fecha), e.orden, e.obra, e.concepto, e.monto, e.desc, e.pend, e.dias == null ? '' : e.dias, e.adj]); }); });
+  hoja('Pendientes', A, [34,14,16,28,40,16,16,16,8,14], [5,6,7], [1], 1);
+  if(o.movs){ const B = [['Contratista','Fecha','Movimiento','Orden','Obra','Concepto','Observación','Entregado','Descontado','Saldo']];
+    L.forEach(function(x){ x.movs.forEach(function(m){ const e = m.movimiento === 'otorgado', v = Number(m.monto)||0; B.push([x.c, F(String(m.fecha||'').slice(0,10)), antMovTxt(m), m.orden_pago||'', m.obra||'', m.concepto||'', m.observacion||'', e ? v : '', e ? '' : v, m._saldo]); }); });
+    hoja('Movimientos', B, [34,14,14,16,28,36,36,16,16,16], [7,8,9], [1], 1); }
+  XLSX.writeFile(wb, 'Anticipos_contratistas_'+hoyISO()+'.xlsx');
+}
+
 /* v13.82 · Ordena del más nuevo al más viejo y agrega a cada movimiento el saldo de su tipo después de registrarlo */
 function ctaConSaldo(movs){
   const s = { anticipo:0, prestamo:0 };
@@ -10152,7 +10274,7 @@ function renderCuenta(){
   CTA.mov.forEach(m=>{ if(m.contratista && cs.indexOf(m.contratista)<0) cs.push(m.contratista); });
   const L = cs.filter(c=>!q || norm(c).indexOf(q)>=0).sort((a,b)=>a.localeCompare(b,'es'));
 
-  const totPend = cs.reduce((a,c)=>a+ctaSaldo(c,'anticipo').saldo+ctaSaldo(c,'prestamo').saldo, 0);
+  const totPend = antDatos().pend;   // v13.86 · lo descontado de más a uno no tapa lo que deben los otros
   document.getElementById('ctSub').innerHTML = cs.length+' contratista(s) con movimientos · <b>'+gs(totPend)+'</b> pendiente de descontar';
 
   if(!L.length){
@@ -10168,7 +10290,7 @@ function renderCuenta(){
       '<div class="cta-kpi"><div class="k-l">Entregado</div><div class="k-v">'+gs(totOtorg)+'</div><div class="k-s">anticipos</div></div>'+
       '<div class="cta-kpi ok"><div class="k-l">Descontado</div><div class="k-v">'+gs(totDesc)+'</div><div class="k-s">en órdenes de pago</div></div>'+
       '<div class="cta-kpi '+(totPend>0?'warn':'ok')+'"><div class="k-l">Pendiente de descontar</div><div class="k-v">'+gs(totPend)+'</div><div class="k-s">'+
-        (totPend>0 ? 'se descuenta de los próximos pagos' : 'no queda nada por recuperar')+'</div></div>'+
+        (totPend>0 ? (function(A){ return A.abiertos+' anticipo(s) de '+A.deudores+' contratista(s)'; })(antDatos()) : 'no queda nada por recuperar')+'</div></div>'+
       '<div class="cta-kpi"><div class="k-l">Contratistas</div><div class="k-v">'+cs.length+'</div><div class="k-s">con movimientos registrados</div></div>'+
     '</div>';
 
@@ -10183,13 +10305,13 @@ function renderCuenta(){
       return '<div class="cta-ln"><span class="t">'+tit+'</span>'+
         '<span class="n">entregado <b>'+gs(v.otorgado)+'</b></span>'+
         '<span class="n">descontado <b>'+gs(v.descontado)+'</b></span>'+
-        '<span class="p '+(v.saldo>0?'on':'')+'">'+(v.saldo>0 ? gs(v.saldo)+' pendiente' : 'saldado')+'</span></div>';
+        '<span class="p '+(v.saldo>0?'on':'')+'">'+(v.saldo>0 ? gs(v.saldo)+' pendiente' : v.saldo<0 ? 'revisar' : 'saldado')+'</span></div>';
     };
     return '<section class="cta-card'+(pend>0?' deuda':'')+'">'+
       '<header class="cta-h">'+
         '<div class="cta-n"><span class="av">'+escapeHtml((c||'?').trim().charAt(0).toUpperCase())+'</span>'+
           '<div><b>'+escapeHtml(c)+'</b><small>'+movs.length+' movimiento(s) · último '+fmtFecha((movs[0]||{}).fecha)+'</small></div></div>'+
-        '<div class="cta-est '+(pend>0?'deb':'ok')+'">'+(pend>0 ? gs(pend)+'<small>pendiente de descontar</small>' : '✓ Sin saldo<small>nada por recuperar</small>')+'</div>'+
+        '<div class="cta-est '+(pend?'deb':'ok')+'">'+(pend>0 ? gs(pend)+'<small>pendiente de descontar</small>' : pend<0 ? '⚠ Revisar<small>descontado '+gs(-pend)+' de más o falta una entrega</small>' : '✓ Sin saldo<small>nada por recuperar</small>')+'</div>'+
       '</header>'+
       '<div class="cta-body">'+
         linea('Anticipo', a) + linea('Préstamo', p) +
