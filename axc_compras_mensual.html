@@ -571,7 +571,7 @@ table.dr{width:100%;border-collapse:collapse;font-size:12px}
     <div class="tbl-wrap" id="tabla"></div>
     <div class="criterios" id="criterios"></div>
   </div>
-  <div class="foot">AXC Constructora · Sistema integrado de gestión · Desarrollado por Conexdata · v1.14</div>
+  <div class="foot">AXC Constructora · Sistema integrado de gestión · Desarrollado por Conexdata · v1.15</div>
 </main>
 
 <div class="modal hidden" id="modalPdf" role="dialog" aria-modal="true" aria-label="Contenido del PDF">
@@ -1144,7 +1144,7 @@ function calcular(){
   lineas.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || a.origen.localeCompare(b.origen));
   const antOps = S.ops.filter(o => norm(o.estado) !== 'anulada' && Number(o.anticipo_entregado) > 0 && M[String(o.fecha || '').slice(0,7)] && enObra(o.anticipo_obra) && enContr(o.contratista));   // v1.14
   const antEnt = antOps.reduce((t, o) => t + Number(o.anticipo_entregado), 0), antN = antOps.length;
-  return { antEnt, antN, desde, hasta, obra, filas, T, lineas, porObraTot:agrupar('obraK'), porProv:agrupar('proveedor', l => l.src !== 'mo'), porContr:rankContr(lineas), resContr:resumenContr(lineas), moMes:moPorMes(lineas), contr, porRes:agrupar('residente') };
+  return { antOps, antEnt, antN, desde, hasta, obra, filas, T, lineas, porObraTot:agrupar('obraK'), porProv:agrupar('proveedor', l => l.src !== 'mo'), porContr:rankContr(lineas), resContr:resumenContr(lineas), moMes:moPorMes(lineas), contr, porRes:agrupar('residente') };
 }
 
 /* ─── Render ───────────────────────────────────────────────────────────── */
@@ -1556,6 +1556,14 @@ function filtrarContratista(n){
 }
 
 /* ─── v1.9 · Resumen por contratista ───────────────────────────────────── */
+/* v1.15 · Registro de anticipos del período: orden por orden. Es plata que salió, pero el costo entra con el certificado: no se suma. */
+function tablaAnticipos(R){
+  if(!R.antOps.length) return '';
+  return '<h4 style="margin:18px 0 8px;color:#1F3864">Anticipos entregados a contratistas <span class="n">(plata adelantada: no suma como costo)</span></h4>' +
+    '<table class="tm tc"><thead><tr><th class="l">Orden</th><th class="l">Fecha</th><th class="l">Contratista</th><th class="l">Obra</th><th class="l">Motivo</th><th>Anticipo</th></tr></thead><tbody>' +
+    R.antOps.slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(o => '<tr><td class="l">' + esc(o.numero) + '</td><td class="l">' + fechaCorta(o.fecha) + '</td><td class="l">' + esc(o.contratista) + '</td><td class="l">' + esc(o.anticipo_obra || '') + '</td><td class="l" style="white-space:normal">' + esc(o.anticipo_motivo || '') + '</td><td class="tot">' + gs(o.anticipo_entregado) + '</td></tr>').join('') +
+    '</tbody><tfoot><tr><td class="l" colspan="5">Total entregado en el período</td><td>' + gs(R.antEnt) + '</td></tr></tfoot></table>';
+}
 /* v1.14 · Anticipos entregados en órdenes de pago del período: se informan, no suman */
 function anticiposTxt(R){ return R.antEnt > 0 ? ': en este período se entregaron ' + gs(R.antEnt) + ' en ' + R.antN + ' orden(es)' : ''; }
 function urlEstadoCuenta(n){ return 'axc_certificacion.html?ec=' + encodeURIComponent(n); }
@@ -1565,11 +1573,12 @@ function renderTablaContr(R){
   card.classList.toggle('hidden', !ver);
   if(!ver) return;
   const L = R.resContr, conPend = O.moPend;
-  if(!L.length){ $('tablaContr').innerHTML = '<div class="empty">Sin certificados de mano de obra en el período.</div>'; return; }
+  if(!L.length){ $('tablaContr').innerHTML = '<div class="empty">Sin certificados de mano de obra en el período.</div>' + tablaAnticipos(R); return; }
   const T = L.reduce((t, a) => { ['nCert','pag','ant','pres','ret','neto','pend','nPend'].forEach(k => { t[k] += a[k]; }); a.ops.forEach(o => t.ops.add(o)); return t; }, { nCert:0, pag:0, ant:0, pres:0, ret:0, neto:0, pend:0, nPend:0, ops:new Set() });
+  const conPres = T.pres > 0.5;   // v1.15 · AXC trabaja solo con anticipos; el préstamo aparece únicamente si hay alguno viejo
   const dsc = v => v > 0.5 ? '<span class="desc">− ' + gs(v) + '</span>' : '<span class="n">—</span>';
   let h = '<table class="tm tc"><thead><tr><th class="l">Contratista</th><th>Certificados</th><th>Órdenes de pago</th><th title="Monto bruto de los certificados pagados">Certificado pagado</th>' +
-    '<th title="Anticipos y préstamos descontados en las órdenes, en proporción a cada certificado">Anticipos y préstamos</th><th>Retenciones</th><th title="Lo que realmente se transfirió">Neto transferido</th>' +
+    '<th title="Descontado en las órdenes, en proporción a cada certificado">' + (conPres ? 'Anticipos y préstamos' : 'Anticipos descontados') + '</th><th>Retenciones</th><th title="Lo que realmente se transfirió">Neto transferido</th>' +
     (conPend ? '<th title="Certificados aprobados que todavía no tienen orden de pago">Aprobado sin pagar</th>' : '') + '<th>Último pago</th><th></th></tr></thead><tbody>';
   L.forEach(a => {
     h += '<tr' + (R.contr && norm(R.contr) === norm(a.nombre) ? ' class="sel"' : '') + '><td class="l"><button class="lnk-c" data-fcontr="' + esc(a.nombre) + '" title="Ver solo este contratista">' + esc(a.nombre) + '</button>' +
@@ -1582,7 +1591,7 @@ function renderTablaContr(R){
   });
   h += '</tbody><tfoot><tr><td class="l">Total' + (L.length > 1 ? ' (' + L.length + ' contratistas)' : '') + '</td><td>' + T.nCert + '</td><td>' + T.ops.size + '</td><td>' + gs(T.pag) + '</td><td>' + (T.ant + T.pres > 0.5 ? '− ' + gs(T.ant + T.pres) : '—') + '</td><td>' + (T.ret > 0.5 ? '− ' + gs(T.ret) : '—') + '</td><td>' + gs(T.neto) + '</td>' +
     (conPend ? '<td>' + (T.pend ? gs(T.pend) : '—') + '</td>' : '') + '<td></td><td></td></tr></tfoot></table>' +
-    '<div class="criterios">Los descuentos de cada orden de pago se reparten entre sus certificados en proporción al monto, para que el neto cuadre aunque se filtre por obra o por mes. El certificado pagado es el monto bruto que suma en los gráficos; el neto es lo que salió de la cuenta en esas órdenes. Los anticipos entregados no suman como costo (el costo entra con el certificado)' + anticiposTxt(R) + ' y se ven en el estado de cuenta de cada contratista.</div>';
+    '<div class="criterios">Los descuentos de cada orden de pago se reparten entre sus certificados en proporción al monto, para que el neto cuadre aunque se filtre por obra o por mes. El certificado pagado es el monto bruto que suma en los gráficos; el neto es lo que salió de la cuenta en esas órdenes. Los anticipos entregados no suman como costo (el costo entra con el certificado)' + anticiposTxt(R) + ' y se ven en el estado de cuenta de cada contratista.</div>' + tablaAnticipos(R);
   $('tablaContr').innerHTML = h;
   $('tablaContr').querySelectorAll('[data-fcontr]').forEach(b => b.addEventListener('click', function(){
     const n = this.dataset.fcontr, sc = $('fContr');
@@ -1897,7 +1906,7 @@ function pdfCompra(){
     let yo = doc.lastAutoTable.finalY + 7; if(yo > H - 40){ doc.addPage(); pdfEncabezado(P, TIT, numero); yo = 34; }
     doc.autoTable(Object.assign({}, PDF_TABLA, { startY:yo, margin:{ left:M, right:M, top:32 }, tableWidth:110,
       head:[[{ content:'Orden de pago ' + pdfSafe(op.numero) + ' (completa)', colSpan:2 }]],
-      body:[['Total de certificados de la orden', gsPdf(op.total_certificado)], ['Anticipo descontado', '- ' + gsPdf(op.desc_anticipo)], ['Prestamo descontado', '- ' + gsPdf(op.desc_prestamo)], ['Retencion', '- ' + gsPdf(op.retencion)]].concat(Number(op.anticipo_entregado) ? [['Anticipo entregado (no es costo)', '+ ' + gsPdf(op.anticipo_entregado)]] : []),
+      body:[['Total de certificados de la orden', gsPdf(op.total_certificado)], ['Anticipo descontado', '- ' + gsPdf(op.desc_anticipo)], ...(Number(op.desc_prestamo) ? [['Prestamo descontado', '- ' + gsPdf(op.desc_prestamo)]] : []), ['Retencion', '- ' + gsPdf(op.retencion)]].concat(Number(op.anticipo_entregado) ? [['Anticipo entregado (no es costo)', '+ ' + gsPdf(op.anticipo_entregado)]] : []),
       foot:[['Neto transferido', gsPdf(op.neto_pagar)]], columnStyles:{ 1:{ halign:'right', cellWidth:38 } } }));
   }
   if(C.adj && C.adj.length){
@@ -1990,7 +1999,7 @@ function textoCriterios(){
   if(O.cc) out.push(['Caja chica', est ? 'se incluyen ' + (O.aprob ? 'solo los comprobantes aprobados' : 'solo los comprobantes solicitados y observados') + '.' : 'cuentan los comprobantes solicitados, observados y aprobados. No cuentan los anulados, rechazados ni borradores.']);
   else out.push(['Caja chica', 'no incluida en esta vista.']);
   if(O.mo) out.push(['Mano de obra', (O.moPag ? 'monto bruto de cada certificado incluido en una orden de pago vigente (no anulada)' : '') + (O.moPag && O.moPend ? '; además ' : '') + (O.moPend ? 'certificados aprobados que todavía no tienen orden de pago (fecha del certificado)' : '') +
-    '. Mes según ' + (O.moMes === 'cert' ? 'la fecha del certificado' : 'la fecha de la orden de pago') + '. Los anticipos y préstamos descontados en la orden ya están dentro del monto bruto y no se suman aparte. Los avances previos al sistema no cuentan.']);
+    '. Mes según ' + (O.moMes === 'cert' ? 'la fecha del certificado' : 'la fecha de la orden de pago') + '. Los anticipos descontados en la orden ya están dentro del monto bruto y no se suman aparte. Los avances previos al sistema no cuentan.']);
   else out.push(['Mano de obra', 'no incluida en esta vista.']);
   if(O.oc) out.push(['OC por caja chica (histórico)', O.sumarHist ? 'se suman dentro de Órdenes de compra, igual que en el Dashboard OC (si una compra también se cargó en el módulo Caja Chica, quedaría contada dos veces).' : 'se muestran aparte y no se suman al total, para no contar dos veces una compra que también pudo cargarse en Caja Chica.']);
   return out;
@@ -2025,10 +2034,12 @@ $('btnXls').addEventListener('click', function(){
   const hojas = [['Resumen mensual', res, [26,10,22,10,18,10,18,20,18,30]], ['Detalle por obra', det, [18,30,22,18,18,18,30]], ['Por obra', rank(R.porObraTot, 'Obra'), [32,22,18,18,18,14]],
     ['Por proveedor', rank(R.porProv, 'Proveedor', R.T.ocM + R.T.ccM), [32,22,18,18,18,14]]];
   if(S.opts.mo && !S.moError){
-    const rc = [['Contratista','Certificados pagados','Órdenes de pago','Obras','Certificado pagado (₲)','Anticipos descontados (₲)','Préstamos descontados (₲)','Retenciones (₲)','Neto transferido (₲)','Aprobado sin pagar (₲)','Certificados sin pagar','Último pago']];
-    R.resContr.forEach(a => rc.push([a.nombre, a.nCert, a.nOps, [...a.obras].join(', '), Math.round(a.pag), Math.round(a.ant), Math.round(a.pres), Math.round(a.ret), Math.round(a.neto), Math.round(a.pend), a.nPend, a.ultimo ? fechaCorta(a.ultimo) : '']));
+    const _rc = [['Contratista','Certificados pagados','Órdenes de pago','Obras','Certificado pagado (₲)','Anticipos descontados (₲)','Préstamos descontados (₲)','Retenciones (₲)','Neto transferido (₲)','Aprobado sin pagar (₲)','Certificados sin pagar','Último pago']];
+    R.resContr.forEach(a => _rc.push([a.nombre, a.nCert, a.nOps, [...a.obras].join(', '), Math.round(a.pag), Math.round(a.ant), Math.round(a.pres), Math.round(a.ret), Math.round(a.neto), Math.round(a.pend), a.nPend, a.ultimo ? fechaCorta(a.ultimo) : '']));
+    const _pres = R.resContr.some(a => a.pres > 0.5), rc = _pres ? _rc : _rc.map(f => f.filter((x, i) => i !== 6));
     rc.push([]); rc.push(['Los descuentos de cada orden se reparten entre sus certificados en proporción al monto.']);
-    hojas.push(['Por contratista', rc, [32,12,12,34,18,18,18,14,18,18,12,12]]);
+    hojas.push(['Por contratista', rc, _pres ? [32,12,12,34,18,18,18,14,18,18,12,12] : [32,12,12,34,18,18,14,18,18,12,12]]);
+    if(R.antOps.length) hojas.push(['Anticipos', [['Orden','Fecha','Contratista','Obra','Motivo','Anticipo (₲)']].concat(R.antOps.map(o => [o.numero, fechaCorta(o.fecha), o.contratista, o.anticipo_obra || '', o.anticipo_motivo || '', Math.round(Number(o.anticipo_entregado))]), [['Total','','','','',Math.round(R.antEnt)], [], ['Plata adelantada: no suma como costo. El costo entra con el certificado.']]), [16,12,28,28,40,18]]);
   }
   if(S.opts.mo && !S.moError && R.moMes.length){
     const ms = mesesConMO(R), bloque = (titulo, campo) => {
@@ -2319,7 +2330,7 @@ function generarPdf(sel){
     doc.addPage(); pdfEncabezado(P, TR, sub); pagina('Resumen por contratista');
     const RC = R.resContr, sum = k => RC.reduce((t, a) => t + a[k], 0), d = v => v > 0.5 ? '- ' + gsPdf(v) : '-';
     doc.autoTable(Object.assign({}, PDF_TABLA, { startY:32,
-      head:[['Contratista', 'Cert.', 'Ordenes', 'Certificado pagado', 'Anticipos y prestamos', 'Retenciones', 'Neto transferido'].concat(conPend ? ['Aprobado sin pagar'] : [], ['Ultimo pago'])],
+      head:[['Contratista', 'Cert.', 'Ordenes', 'Certificado pagado', sum('pres') > 0.5 ? 'Anticipos y prestamos' : 'Anticipos descontados', 'Retenciones', 'Neto transferido'].concat(conPend ? ['Aprobado sin pagar'] : [], ['Ultimo pago'])],
       body:RC.map(a => [pdfSafe(a.nombre), String(a.nCert || '-'), String(a.nOps || '-'), gsPdf(a.pag), d(a.ant + a.pres), d(a.ret), gsPdf(a.neto)].concat(conPend ? [a.pend ? gsPdf(a.pend) : '-'] : [], [a.ultimo ? fechaCorta(a.ultimo) : '-'])),
       foot:[['Total', String(sum('nCert')), '', gsPdf(sum('pag')), d(sum('ant') + sum('pres')), d(sum('ret')), gsPdf(sum('neto'))].concat(conPend ? [gsPdf(sum('pend'))] : [], [''])],
       columnStyles:{ 0:{ halign:'left' }, 1:{ halign:'right', cellWidth:14 }, 2:{ halign:'right', cellWidth:18 }, 3:{ halign:'right' }, 4:{ halign:'right', textColor:[138,58,42] }, 5:{ halign:'right', textColor:[138,58,42] }, 6:{ halign:'right', fontStyle:'bold', textColor:[31,56,100] }, 7:{ halign:'right' }, 8:{ halign:'right' } },
@@ -2327,6 +2338,12 @@ function generarPdf(sel){
       margin:{ left:M, right:M, top:32 }, didDrawPage:function(dd){ if(dd.pageNumber > 1) pdfEncabezado(P, TR, sub); } }));
     doc.setFont('helvetica', 'italic'); doc.setFontSize(7.5); doc.setTextColor(110, 118, 136);
     doc.text(pdfSafe('Los descuentos de cada orden de pago se reparten entre sus certificados en proporcion al monto. El certificado pagado es el monto bruto que suma en el informe; el neto es lo transferido.'), M, doc.lastAutoTable.finalY + 5);
+    if(R.antOps.length) doc.autoTable(Object.assign({}, PDF_TABLA, { startY:doc.lastAutoTable.finalY + 12,   // v1.15
+      head:[['Anticipo', 'Fecha', 'Contratista', 'Obra', 'Motivo', 'Monto (no suma como costo)']],
+      body:R.antOps.map(o => [pdfSafe(o.numero), fechaCorta(o.fecha), pdfSafe(o.contratista), pdfSafe(o.anticipo_obra || ''), pdfSafe(o.anticipo_motivo || ''), gsPdf(o.anticipo_entregado)]),
+      foot:[['Total entregado', '', '', '', '', gsPdf(R.antEnt)]], columnStyles:{ 5:{ halign:'right', fontStyle:'bold' } },
+      didParseCell:function(c){ if((c.section === 'head' || c.section === 'foot') && c.column.index === 5) c.cell.styles.halign = 'right'; },
+      margin:{ left:M, right:M, top:32 } }));
   }
   // v1.11 · Pagos a contratistas por mes (opcional)
   if(sel.moMes && !disp.moMes){
